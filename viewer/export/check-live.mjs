@@ -1,8 +1,8 @@
-// Opens a published version like a phone and reports errors: node export/check-live.mjs [address]. Without one, the live page of the project in site.json.
+// Opens a published version like a phone and reports errors: node export/check-live.mjs [address]. Without one, the public page: "url" in site.json, or the address Firebase gives the site.
 import { chromium, devices, webkit } from "@playwright/test";
 import { models, site } from "./places.mjs";
 
-const base = process.argv[2] ?? `https://${site.project}.web.app`;
+const base = process.argv[2] ?? site.url ?? `https://${site.site ?? site.project}.web.app`;
 let failed = false;
 for (const [name, engine, device, args] of [["Android", chromium, "Pixel 7", ["--enable-gpu", "--ignore-gpu-blocklist"]], ["iPhone", webkit, "iPhone 14", []]]) {
   const browser = await engine.launch({ args });

@@ -8,5 +8,5 @@ export function fingerprint(place: string): string;
 export const only: string | null;
 export const models: Record<string, Settings>;
 export const viewpoints: Record<string, ModelEntry["places"]>;
-export const site: { title: string; project?: string; moved: Record<string, string> };
+export const site: { title: string; project?: string; site?: string; url?: string; moved: Record<string, string> };
 export function placesPlugin(): Plugin;

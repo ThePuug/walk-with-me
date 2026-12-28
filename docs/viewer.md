@@ -8,7 +8,7 @@
 |---|---|
 | `models.json` | One block for each place, see below |
 | `viewpoints.json` | For each place what “Go to…” offers, in groups. `at` is the floor below your feet in Blender's metres, `yaw` the direction (0 looks along +Y, positive turns left), `pitch` up or down in degrees, `layout` if a view belongs to one layout |
-| `site.json` | Optional. `title` of the page, `project` (Firebase), `moved`: old names of places and the address they have now |
+| `site.json` | Optional. `title` of the page; `project` (Firebase) and `site`, if it is not the main hosting site of that project; `url`, the public address; `moved`: old names of places and the address they have now |
 | `export_hook.py` | Optional. Runs in the export before the materials are read, and may replace `redraw(o, me)`: for places with pictures or shapes that may not be published and need a stand-in |
 | `baked/` | The finished models: `<place>.glb`, `.sky.webp`, `.report.json`. Commit them |
 | `e2e/` | Optional. Browser tests of these places, run instead of the ones for the demo |

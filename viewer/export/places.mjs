@@ -1,7 +1,7 @@
 // The places to walk through live in a folder of their own: the one named in PLACES, else places/ beside viewer/, else the demo.
 // models.json   for each place: the .blend, how it is built and exported, and under "page" what the page shows
 // viewpoints.json   what "Go to..." offers
-// site.json   optional: title of the page, Firebase project, old addresses that moved
+// site.json   optional: title of the page, Firebase project and site, public address, old addresses that moved
 // baked/   the finished models with their light. They are committed: calculating them takes a graphics card, using them does not.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
