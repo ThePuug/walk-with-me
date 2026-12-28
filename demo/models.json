@@ -1,0 +1,104 @@
+{
+  "demo": {
+    "title": "Demo room",
+    "blend": "demo.blend",
+    "build": [
+      [
+        "--factory-startup",
+        "--python",
+        "build_demo.py"
+      ]
+    ],
+    "inputs": [
+      "build_demo.py",
+      "../helpers/lib.py"
+    ],
+    "page": {
+      "line": "Two rooms, a wardrobe and a mirror",
+      "layouts": [
+        {
+          "see": [
+            "See it with a sofa",
+            "See it with a dining table"
+          ],
+          "room": [
+            [
+              0,
+              0,
+              5,
+              4
+            ]
+          ]
+        }
+      ]
+    },
+    "collections": [
+      "Shell",
+      "Furniture",
+      "Sofa corner",
+      "Dining corner",
+      "Lamps"
+    ],
+    "layouts": [
+      [
+        "Sofa corner"
+      ],
+      [
+        "Dining corner"
+      ]
+    ],
+    "layout_map": [
+      1024,
+      1024
+    ],
+    "exclude": [],
+    "open": {},
+    "starts_open": [
+      "Door"
+    ],
+    "bake_shut": [
+      "Door"
+    ],
+    "doors_at_least": 8,
+    "triangles": 120000,
+    "keep_below": 3000,
+    "cards": [],
+    "slices": {},
+    "ground": null,
+    "hills": false,
+    "lightmaps": [
+      {
+        "name": "shell",
+        "every_layout": true,
+        "one_surface": true,
+        "size": 1024,
+        "collections": [
+          "Shell"
+        ]
+      },
+      {
+        "name": "rest",
+        "size": 1024,
+        "collections": [
+          "*"
+        ]
+      }
+    ],
+    "nocollide": [
+      "rug",
+      "handle",
+      "clothes",
+      "hanger",
+      "lamp"
+    ],
+    "solid": [],
+    "spawn": {
+      "position": [
+        1.2,
+        1.0,
+        0
+      ],
+      "yaw": -35
+    }
+  }
+}

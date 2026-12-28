@@ -1,0 +1,11 @@
+{
+  "demo": [
+    { "group": "Large room", "places": [
+      { "name": "From the window", "at": [1.2, 1.0, 0], "yaw": -35, "pitch": -8 },
+      { "name": "Wardrobe", "at": [1.2, 2.2, 0], "yaw": 10, "pitch": -6 }
+    ] },
+    { "group": "Small room", "places": [
+      { "name": "Mirror", "at": [6.05, 2.2, 0], "yaw": 0, "pitch": -4 }
+    ] }
+  ]
+}

@@ -1,0 +1,14 @@
+# what Blender and the tools write; the scripts make it again
+*.blend
+*.blend1
+*.blend2
+__pycache__/
+*.pyc
+node_modules/
+viewer/dist/
+viewer/raw/
+test-results/
+playwright-report/
+.firebase/
+*.log
+_*

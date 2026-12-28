@@ -1,0 +1,12 @@
+import type { Plugin } from "vite";
+import type { ModelEntry } from "../src/models";
+type Settings = { title: string; blend: string; layouts?: string[][]; doors_at_least?: number; page?: Partial<ModelEntry> };
+export const dir: string;
+export const baked: string;
+export function glb(place: string): string;
+export function fingerprint(place: string): string;
+export const only: string | null;
+export const models: Record<string, Settings>;
+export const viewpoints: Record<string, ModelEntry["places"]>;
+export const site: { title: string; project?: string; moved: Record<string, string> };
+export function placesPlugin(): Plugin;

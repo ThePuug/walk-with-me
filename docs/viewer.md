@@ -1,0 +1,110 @@
+# How it works, and every setting
+
+## The folder with the places
+
+`PLACES` names it; without it, `places/` in this repo counts if it exists, else `demo/`. `viewer/export/places.mjs` reads it.
+
+| File | What is in it |
+|---|---|
+| `models.json` | One block for each place, see below |
+| `viewpoints.json` | For each place what “Go to…” offers, in groups. `at` is the floor below your feet in Blender's metres, `yaw` the direction (0 looks along +Y, positive turns left), `pitch` up or down in degrees, `layout` if a view belongs to one layout |
+| `site.json` | Optional. `title` of the page, `project` (Firebase), `moved`: old names of places and the address they have now |
+| `export_hook.py` | Optional. Runs in the export before the materials are read, and may replace `redraw(o, me)`: for places with pictures or shapes that may not be published and need a stand-in |
+| `baked/` | The finished models: `<place>.glb`, `.sky.webp`, `.report.json`. Commit them |
+| `e2e/` | Optional. Browser tests of these places, run instead of the ones for the demo |
+
+`ONLY=<place>` builds a page with one place and nothing else. A page with a single place has no menu.
+
+## From Blender to the page
+
+```
+npm run models                          all places
+npm run models -- my-room               one place
+npm run models -- my-room --build       makes the .blend first, with the steps under "build"
+npm run models -- my-room --samples 64  quick and grainy, to check a change
+npm run check:baked                     is baked/ made from the files that are here?
+```
+
+Blender opens the `.blend`, exports and quits without saving; the script compares the file before and after and stops if it changed. A graphics card that Cycles knows is needed for anything but patience.
+
+- Modifiers are applied, sizes are metres.
+- Dense objects are thinned out until the triangle budget is met: downloaded models first; what scripts draw keeps its shape up to `keep_below` triangles.
+- Every material becomes one colour picture of 2048 px or less. Procedural materials are baked.
+- Lamps, sun and sky are baked into light maps (large faces) and vertex colours (everything else). Each light map has its own range, so that dim rooms keep fine steps.
+- **Only what has changed is calculated again.** `viewer/raw/light` keeps finished light (`export/lightstore.py`), `viewer/raw/ktx` the compressed pictures. The key is everything that has a say in the light: every mesh, lamp and material that is there, the sky, the rays, the script `stage2.py`. Entries that nobody has used for 14 days are deleted.
+- **Thin edges**, like the edge of a table top, are narrower than a pixel of the light map. They get a strip of their own there (`thin_edges()` in `export/stage2.py`).
+- **Joints** (`export/stitch.py`): where one piece ends in the middle of another's edge, the edge gets a point there, and all pieces are rounded on one common grid. Otherwise hairline cracks open between them.
+- Geometry is packed with meshopt, pictures with KTX2.
+
+## `models.json`
+
+| Key | Meaning |
+|---|---|
+| `title`, `page` | What the page shows: name, `line` below it, and `layouts`: the texts of the button and the rooms (x0, y0, x1, y1) it shows in. `bright`: how bright the picture is in each layout, compared with what eyes would get used to |
+| `blend`, `build` | The file, and the Blender arguments of each step that makes it |
+| `inputs` | Files and folders the place is made from. `check:baked` compares them with what `baked/` was made from |
+| `samples` | Light rays per point, 256 if not given. Several small lamps in a dim room need more, or door frames get grainy |
+| `collections` | Which collections are exported; `exclude`: objects to leave out, by the beginning of the name |
+| `layouts` | Two sets of collections of which only one is there at a time. `layout_map`: size of the light map of each |
+| `open`, `starts_open`, `bake_shut` | See doors |
+| `stays` | Furniture that unfolds, like a sofa bed: in the way when open as well, light from both positions |
+| `triangles` | The budget, shared by the whole place: raise it when the place grows. `keep_below`, `detail_at_least`, `more_detail`, `wire_sides`: see `export/export_glb.py` |
+| `lightmaps` | Name, size in pixels, collections (`*` is the rest). `every_layout`: shared walls that get their light once for each layout. `coarse`: packed four times smaller, for places where stone or wood hides the loss |
+| `by_points` | Parts, by a word in their name, that get their light at their corners instead of in the light map |
+| `cards`, `slices` | Plants that become pictures on crossed cards |
+| `ground`, `hills` | A terrain object, and invented hills with trees around it |
+| `nocollide`, `solid` | Words in names: can be walked through, or not |
+| `spawn` | Start point and direction |
+| `doors_at_least` | For the tests |
+
+## Names the export understands
+
+| Name in Blender | Meaning |
+|---|---|
+| Empty `spawn` | Start position, looking along its +Y. Without it, `spawn` in `models.json` |
+| `nocollide_...` | Can be walked through |
+| `collider_...` | Invisible collision shape. As soon as one exists, only these shapes and the ground stop you |
+
+## Doors, cupboards and drawers
+
+Anything that a property called `open` (0 shut, 1 open) moves can be opened with a tap, or with the key E for what is in the middle of the view. `swing`, `pull`, `tip`, `lift` and `opens` in `helpers/lib.py` set that up; draw the thing shut inside the `with` block. Shut doors stand in the way; open and moving ones do not.
+
+- **What stands open at the start:** `open` in `models.json`, by the beginning of the name. Without an entry, the value in the `.blend` counts.
+- **`bake_shut`:** doors that keep light out while the light is baked. They are baked as they stand at the start. All others are left out then, so that cupboards are not black inside and no shadow stays behind when a door moves away.
+- **`starts_open`:** doors that stand open when the page loads, although their light is baked with them shut. Use it with `bake_shut` for doors between rooms: with `open` instead, the shadow of the open leaf would stay on the wall when somebody shuts the door.
+- **Drawers behind a door** are found by themselves: they go in before the door shuts.
+- **Something on a door that opens by itself**, like a blind: make it a child of the leaf.
+
+## Light
+
+Decide whether a place is shown by day or in the evening, and stick to it: a lamp that is on in one sunny room and off in the next looks like a mistake. By day, the sky alone leaves rooms far darker than the eye would see them. An area lamp as large as the window, just inside it and hidden from the camera, evens that out.
+
+Whatever glows and is at least eight times as long as wide gets a halo (`src/glow.ts`).
+
+## Mirrors
+
+Any flat part with a material called `Mirror...` (metallic, roughness below 0.05) is a real mirror, also on a door. Up to three that you can see are drawn a second time from behind the glass. The others show a still picture taken while loading. If the phone falls below 28 pictures a second, reflections go first.
+
+## Run and test
+
+```
+npm run dev              http://localhost:5173
+npm test                 walking and collision, and a walk to every viewpoint
+npm run build
+npm run test:browser     phone size, upright and sideways
+```
+
+`?model=<place>` opens a place directly. `&at=x,y,z,yaw,pitch` opens a certain spot, in Blender's metres and degrees, `&layout=1` the second layout.
+
+## Publish
+
+The page is a folder of static files, `viewer/dist/`; any web server will do. For Firebase Hosting, with `project` in `site.json`:
+
+```
+npm run deploy:preview          a preview link that works for 30 days
+npm run deploy:only -- my-room  a page with one place, on a link of its own
+npm run deploy:live             copies exactly that preview to the public page
+npm run check:live              opens the public page like an Android phone and an iPhone and reports errors
+```
+
+`FIREBASE_ACCOUNT` names the Google account if the computer knows several. The upload refuses to run if anything but the finished page is in `dist/`.
