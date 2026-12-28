@@ -138,6 +138,8 @@ def picture_key(scene, *more):
     h, c = hashlib.sha256(_settings(scene).encode()), scene.camera
     for k in sorted(_mesh(o, known=False) if o.type == "MESH" else _lamp(o) for o in scene.objects if o.type in ("MESH", "LIGHT") and not o.hide_render):
         h.update(k.encode())
+    if c.data.type == "PANO" and scene.world and scene.world.node_tree:            # the picture of the sky itself
+        h.update(_nodes(scene.world.node_tree).encode())
     h.update(repr(([_val(v) for v in (c.location, c.rotation_euler, c.data.ortho_scale, c.data.clip_start, c.data.clip_end)], c.data.sensor_fit, more)).encode())
     return h.hexdigest()[:40]
 

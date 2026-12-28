@@ -3,8 +3,9 @@
 // viewpoints.json   what "Go to..." offers
 // site.json   optional: title of the page, Firebase project, old addresses that moved
 // baked/   the finished models with their light. They are committed: calculating them takes a graphics card, using them does not.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,18 +21,22 @@ export const viewpoints = read("viewpoints.json", {});
 export const baked = path.join(dir, "baked"), glb = (k) => path.join(baked, `${k}.glb`);
 export const site = { title: "Walk through", moved: {}, ...read("site.json", {}) };
 
+/** Files behind the "inputs" of a place, as git sees them: what it ignores exists on one computer only and must not count, nor do guides. */
+function sources(inputs) {
+  const g = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...inputs], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 26 });
+  if (g.status !== 0) throw new Error(`The places have to be in a git repo to tell whether baked/ is up to date. ${g.stderr ?? g.error}`);
+  return [...new Set(g.stdout.split("\0").filter(Boolean))].filter((f) => !f.endsWith(".md") && existsSync(path.join(dir, f))).sort();
+}
+
 /** Fingerprint of everything a model is made from: the files and folders under "inputs", its settings, the hook. Texts and viewpoints do not count. */
 export function fingerprint(k) {
-  const h = createHash("sha256"), { title: _t, page: _p, doors_at_least: _d, inputs = [], ...settings } = models[k];
-  const walk = (f) => (statSync(f).isDirectory() ? readdirSync(f).filter((x) => x !== "__pycache__" && !x.includes(".blend")).sort().flatMap((x) => walk(path.join(f, x))) : [f]);
+  const h = createHash("sha256"), { title: _t, page: _p, doors_at_least: _d, inputs = [], ...settings } = models[k], hook = "export_hook.py";
+  for (const i of inputs) if (!existsSync(path.join(dir, i))) throw new Error(`"inputs" of ${k} names ${i}, which is not there.`);
   h.update(JSON.stringify(settings));
-  const hook = "export_hook.py", from = existsSync(path.join(dir, hook)) ? [...inputs, hook] : inputs;
-  for (const i of from) if (!existsSync(path.join(dir, i))) throw new Error(`"inputs" of ${k} names ${i}, which is not there.`);
-  for (const i of from)
-    for (const f of walk(path.join(dir, i))) {
-      const b = readFileSync(f);                   // line ends differ between computers, the content does not
-      h.update(path.relative(dir, f).replaceAll("\\", "/")).update(/\.(py|json|md|txt|svg)$/.test(f) ? b.toString("utf8").replaceAll("\r\n", "\n") : b);
-    }
+  for (const f of sources(existsSync(path.join(dir, hook)) ? [...inputs, hook] : inputs)) {
+    const b = readFileSync(path.join(dir, f)), text = !b.subarray(0, 8000).includes(0);      // git's own rule. Line ends of text differ between computers
+    h.update(f).update(text ? Buffer.from(b.toString("latin1").replaceAll("\r\n", "\n"), "latin1") : b);
+  }
   return h.digest("hex").slice(0, 16);
 }
 
