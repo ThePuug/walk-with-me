@@ -108,3 +108,9 @@ npm run check:live              opens the public page like an Android phone and 
 ```
 
 `FIREBASE_ACCOUNT` names the Google account if the computer knows several. The upload refuses to run if anything but the finished page is in `dist/`.
+
+### From CI
+
+A repo with places can build and publish by itself: check out the places and this repo, `npm run check:baked`, `npm run build`, the tests, then `node export/deploy.mjs preview --built` for a branch or `publish --built` for the main branch. No graphics card is needed, because the models in `baked/` carry their light.
+
+Give the job access to Firebase with workload identity federation, not with a key: a pool that trusts `https://token.actions.githubusercontent.com`, a provider with a condition on `repository_id` (a name can be taken over, the number cannot), and a service account that has nothing but the role `roles/firebasehosting.admin`. In the job, `permissions: id-token: write` and `google-github-actions/auth`; the Firebase tools find the credentials by themselves. Only the jobs that publish need that permission.
