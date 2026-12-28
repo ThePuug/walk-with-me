@@ -40,7 +40,7 @@ Blender opens the `.blend`, exports and quits without saving; the script compare
 
 | Key | Meaning |
 |---|---|
-| `title`, `page` | What the page shows: name, `line` below it, and `layouts`: the texts of the button and the rooms (x0, y0, x1, y1) it shows in. `bright`: how bright the picture is in each layout, compared with what eyes would get used to |
+| `title`, `page` | What the page shows: name, `line` below it, and `layouts`: the texts of the button and the rooms (x0, y0, x1, y1) it shows in. In a house with several floors a room also has its heights: x0, y0, x1, y1, z0, z1. `bright`: how bright the picture is in each layout, compared with what eyes would get used to; it can also stand in one entry of `layouts` and then counts in that room only |
 | `blend`, `build` | The file, and the Blender arguments of each step that makes it |
 | `inputs` | Files and folders the place is made from. `check:baked` compares them with what `baked/` was made from |
 | `samples` | Light rays per point, 256 if not given. Several small lamps in a dim room need more, or door frames get grainy |

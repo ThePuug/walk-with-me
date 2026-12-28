@@ -3,7 +3,7 @@ import { AgXToneMapping, Color, PerspectiveCamera, Raycaster, Scene, SRGBColorSp
 import "./style.css";
 import { Controls } from "./controls";
 import { canFillScreen, fillsScreen, onFullscreenChange, opensAsApp, toggleFullscreen } from "./fullscreen";
-import { MODELS, type ModelEntry } from "./models";
+import { inRoom, type LayoutRoom, MODELS, type ModelEntry } from "./models";
 import { BODY, Player } from "./player";
 import { loadWorld, type World } from "./world";
 
@@ -74,10 +74,11 @@ function doorAt(at: { x: number; y: number } | null): ReturnType<World["doors"][
 controls.onTap = (at) => { const d = doorAt(at); if (d) world!.doors.toggle(d); };
 
 const swapper = $<HTMLButtonElement>("layout");
+/** The room with two layouts that you are in. */
+const roomHere = (): LayoutRoom | undefined => player ? current?.layouts?.find((l) => inRoom(l, player!.feet.x, -player!.feet.z, player!.feet.y)) : undefined;
 /** The button that shows the other layout is there while you are in a room that has two. */
 function offerLayout(): void {
-  const x = player?.feet.x ?? 0, y = -(player?.feet.z ?? 0);
-  const here = current?.layouts?.find((l) => l.room.some(([x0, y0, x1, y1]) => x > x0 && x < x1 && y > y0 && y < y1));
+  const here = roomHere();
   if (swapper.hidden !== !here) swapper.hidden = !here;
   const text = here && world ? here.see[world.layout ? 0 : 1] : "";
   if (here && swapper.firstElementChild!.textContent !== text) swapper.firstElementChild!.textContent = text;
@@ -103,7 +104,7 @@ function swap(): void {
 swapper.onclick = () => { swap(); swapper.blur(); };
 let aimed = 0;
 
-const wanted = (light: number): number => Math.min(5, Math.max(0.6, 0.98 / Math.pow(Math.max(light, 0.01), 0.56))) * (current?.bright?.[world?.layout ?? 0] ?? 1);
+const wanted = (light: number): number => Math.min(5, Math.max(0.6, 0.98 / Math.pow(Math.max(light, 0.01), 0.56))) * ((roomHere()?.bright ?? current?.bright)?.[world?.layout ?? 0] ?? 1);
 
 function frame(now: number): void {
   if (!renderer || !world || !player) return;

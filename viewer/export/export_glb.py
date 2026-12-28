@@ -360,10 +360,11 @@ def area_of(V, T):
 dg = bpy.context.evaluated_depsgraph_get()
 items, before, cards, cache = [], 0, [], {}
 for o, c in objs:
-    me = redraw(o, grab(o, dg))
+    twin = cache.get(o.data.name) if not o.modifiers else None      # a tree of two million triangles is read once, however many of it stand there
+    me = twin[0] if twin else redraw(o, grab(o, dg))
     if not len(me.polygons):
         continue
-    V, T, UV, M = arrays(me)
+    V, T, UV, M = twin[1] if twin else arrays(me)
     before += len(T)
     ms = [mat(x) for x in me.materials] or [mat(None)]
     it = Item()
@@ -375,6 +376,8 @@ for o, c in objs:
     if any(has(m.name, CFG["cards"]) for m in ms) and any(m.kind == "cutout" for m in ms):
         it.card = True
         cards.append(it)
+        if not o.modifiers:
+            cache[o.data.name] = (me, (V, T, UV, M))
     items.append(it)
 REPORT["triangles_before"] = before
 say("triangles before", before, "| plants as cards", len(cards))
