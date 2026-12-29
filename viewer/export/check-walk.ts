@@ -29,7 +29,7 @@ export async function collision(file: string, layout = 0): Promise<{ bvh: MeshBV
     }
   }
   const g = new BufferGeometry().setAttribute("position", new BufferAttribute(new Float32Array(out), 3));
-  return { bvh: new MeshBVH(g), spawn, triangles: out.length / 9, layouts,
+  return { bvh: new MeshBVH(g, { maxDepth: 64 }), spawn, triangles: out.length / 9, layouts,
     doors: (((doc.getRoot().getDefaultScene()?.getExtras() ?? {}) as { doors?: DoorInfo[] }).doors ?? []).filter((d) => (d.layout ?? layout) === layout).map(({ layout: _, ...d }) => d) };
 }
 
