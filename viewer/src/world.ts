@@ -78,7 +78,7 @@ function pane(kind: string, light: number): Material {
   return m;
 }
 
-export async function loadWorld(url: string, skyUrl: string | null, bytes: number, renderer: WebGLRenderer, scene: Scene, progress: (f: number) => void): Promise<World> {
+export async function loadWorld(url: string, skyUrl: string | null, bytes: number, renderer: WebGLRenderer, scene: Scene, progress: (f: number) => void, reflect?: number[]): Promise<World> {
   const textures = ktx2(renderer);
   const loader = new GLTFLoader().setKTX2Loader(textures).setMeshoptDecoder(MeshoptDecoder);
   const [gltf, sky] = await Promise.all([
@@ -206,9 +206,10 @@ export async function loadWorld(url: string, skyUrl: string | null, bytes: numbe
     scene.background = sky;
     scene.backgroundIntensity = extra.sky ?? 1;
   }
-  if (isBaked) {                                      // one reflection of the first room for everything that shines
+  if (isBaked) {                                      // one reflection of one room for everything that shines
     const cam = new CubeCamera(0.1, 200, probe);
-    cam.position.set(spawn.x, spawn.y + 1.5, spawn.z);
+    if (reflect) cam.position.set(reflect[0]!, reflect[2]! + 1.5, -reflect[1]!);
+    else cam.position.set(spawn.x, spawn.y + 1.5, spawn.z);
     const shiny = visible.filter((o) => (o.material as MeshBasicMaterial).envMap);
     for (const o of shiny) o.visible = false;        // a reflection cannot show what is drawn with it
     cam.update(renderer, scene);

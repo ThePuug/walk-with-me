@@ -18,6 +18,7 @@ Objects in the .blend that the viewer understands:
   collider_*   invisible, only for collisions. If there are any, nothing else collides except the ground
 """
 import collections
+import hashlib
 import json
 import math
 import os
@@ -391,8 +392,23 @@ def imported(it):
     return any(n.type == "TEX_IMAGE" and n.image and "/models/" in n.image.filepath.replace("\\", "/") for m in it.mats if m.m and m.m.node_tree for n in m.m.node_tree.nodes)
 
 
-# "keep_below" in models.json: our own objects are never thinned below that many triangles
-least = np.array([0 if i.name == CFG["ground"] or imported(i) else CFG.get("keep_below", 0) for i in solid])
+def loose(it):
+    """Of how many separate parts an object consists: forty lamps in one ceiling can be one object."""
+    key, inv = np.unique(np.round(it.V, 5), axis=0, return_inverse=True)
+    t, p = inv.ravel()[it.T], np.arange(len(key))
+    while True:
+        q, low_ = p.copy(), p[t].min(1)
+        for k in range(3):
+            np.minimum.at(q, t[:, k], low_)
+        q = q[q]
+        if (q == p).all():
+            return len(np.unique(p))
+        p = q
+
+
+# "keep_below" in models.json: our own objects are never thinned below that many triangles. It counts for each of their parts: thinned out together,
+# small ones such as lamps and sockets would be torn to shreds
+least = np.array([0 if i.name == CFG["ground"] or imported(i) else CFG.get("keep_below", 0) * (loose(i) if tri[k] > CFG.get("keep_below", 0) else 1) for k, i in enumerate(solid)])
 more = np.array([max([v for k, v in CFG.get("more_detail", {}).items() if k in i.name], default=1) for i in solid])          # hoops and wickerwork fall apart sooner than plain shapes
 goal = lambda K: np.minimum(tri, np.maximum(40 + K * root * more, least))
 lo, hi = 1.0, 1e6
@@ -405,8 +421,27 @@ if K < CFG.get("detail_at_least", 0):               # new things share the budge
     sys.exit(f"Only {K:.0f} triangles per metre are left, {CFG['detail_at_least']} are wanted: raise \"triangles\" in models.json")
 tmp = bpy.data.collections.new("_work")
 S.collection.children.link(tmp)
+# Thinning out large downloaded plants takes longer than all the rest here, and they are the same every time: what came out is kept in raw/thin
+THIN = os.path.join(os.path.dirname(HERE), "raw", "thin")
+os.makedirs(THIN, exist_ok=True)
+kept, known = {}, 0
+for i, it in enumerate(solid):
+    if tri[i] < 20000 or goal[i] >= tri[i]:
+        continue
+    goal[i] = max(1, float(f"{goal[i]:.1e}"))          # two digits: the budget is a little different after every change
+    h = hashlib.sha256(f"1 {goal[i]:.0f} {bpy.app.version_string}".encode())
+    for q in (it.V, it.T, it.UV, it.MI):
+        h.update(np.ascontiguousarray(q).tobytes())
+    kept[i] = os.path.join(THIN, h.hexdigest()[:32] + ".npz")
 work = []
 for i, it in enumerate(solid):
+    if i in kept and os.path.exists(kept[i]):
+        with np.load(kept[i]) as z:
+            it.V, it.T, it.UV, it.MI = (z[k] for k in ("V", "T", "UV", "MI"))
+        os.utime(kept[i])
+        known += 1
+        work.append(None)
+        continue
     r = goal[i] / max(1, tri[i])
     w = bpy.data.objects.new("_w", it.me)
     tmp.objects.link(w)
@@ -416,15 +451,23 @@ for i, it in enumerate(solid):
     work.append(w)
 bpy.context.view_layer.update()
 dg = bpy.context.evaluated_depsgraph_get()
-for it, w in zip(solid, work):
+for i, (it, w) in enumerate(zip(solid, work)):
+    if w is None:
+        continue
     m2 = bpy.data.meshes.new_from_object(w.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
     V, T, UV, M = arrays(m2)
     if len(T):
         it.V, it.T, it.UV, it.MI = V, T, UV, M
+        if i in kept:
+            np.savez(kept[i], V=V, T=T, UV=UV, MI=M)
     bpy.data.meshes.remove(m2)
 for w in work:
-    bpy.data.objects.remove(w)
-say("thinned to", sum(len(i.T) for i in solid))
+    if w is not None:
+        bpy.data.objects.remove(w)
+for f in os.scandir(THIN):
+    if time.time() - f.stat().st_mtime > 14 * 86400:
+        os.remove(f.path)
+say("thinned to", sum(len(i.T) for i in solid), f"({known} of {len(kept)} large models as before)")
 
 
 def corners(it):

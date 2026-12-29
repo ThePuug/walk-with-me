@@ -16,12 +16,13 @@ const doc = await io.read(path.join(raw, "scene.glb"));
 const info = JSON.parse(await readFile(path.join(raw, "scene.json"), "utf8"));
 const root = doc.getRoot();
 
-// Light maps need smooth gradients (UASTC); colour pictures take a quarter of the space as ETC1S. So does the light outside:
+// Light maps need smooth gradients (UASTC), and without rate-distortion optimisation: that saves a quarter of the bytes by using similar blocks
+// again, which shows as squares on dim, plain walls. Measured on a house: error 2.3 % with it, 0.8 % without. Colour pictures take a quarter of the space as ETC1S. So does the light outside:
 // stone, wood and gravel hide what that loses
 const how = (file, light) => light === "coarse"
   ? { isUASTC: false, qualityLevel: 255, compressionLevel: 3, generateMipmap: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: true }
   : light
-  ? { isUASTC: true, needSupercompression: true, enableRDO: true, rdoQualityLevel: 0.75, uastcLDRQualityLevel: 1, generateMipmap: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: true }
+  ? { isUASTC: true, needSupercompression: true, enableRDO: false, uastcLDRQualityLevel: 2, generateMipmap: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: true }
   : { isUASTC: false, qualityLevel: file === "plants.png" ? 200 : 160, compressionLevel: 2, generateMipmap: true, isSetKTX2SRGBTransferFunc: true };
 const jobs = new Map(), want = (file, light) => { if (file && !jobs.has(file)) jobs.set(file, { file: path.join(raw, file), options: how(file, light) }); };
 for (const m of root.listMaterials()) {
@@ -107,11 +108,34 @@ await doc.transform(dedup({ propertyTypes: [PropertyType.ACCESSOR, PropertyType.
 let vertices = 0, triangles = 0;
 for (const mesh of root.listMeshes()) for (const p of mesh.listPrimitives()) { vertices += p.getAttribute("POSITION").getCount(); triangles += p.getIndices().getCount() / 3; }
 if (cache.size) doc.createExtension(KHRTextureBasisu).setRequired(true);
-// Points are rounded to a grid. One grid for the whole model keeps points together that lie together, so no hairlines open between
-// two pieces. In a large model with hills around it the steps would become too wide: there every mesh gets a grid of its own.
-const { min, max } = getBounds(root.getDefaultScene()), wide = Math.max(...max.map((v, i) => v - min[i]));
-await doc.transform(meshopt({ encoder: MeshoptEncoder, level: "medium", quantizePosition: 16, quantizationVolume: wide < 60 ? "scene" : "mesh", quantizeTexcoord: 16, quantizeColor: 16, quantizeNormal: 8 }));
-console.log(wide < 60 ? `PACK points rounded to ${((wide / 65535) * 1000).toFixed(2)} mm, on one grid for the whole model` : "PACK points rounded on a grid for each mesh, the model is too wide for one");
+// Points are rounded to a grid. One grid for the whole place keeps points together that lie together: no hairlines open between two pieces,
+// and faces that are a few millimetres apart stay that far apart and do not flicker. Its steps have to be fine, so it only spans the middle, the
+// house. What reaches further is stored smaller, with a node that makes it large again: 2, 4, 8 ... steps of the same grid. The land around it
+// ("~far", exported apart) and what one walks on are never seen next to it, so their steps need not fall on the grid.
+const FINE = 26;                                            // metres the finest steps may span
+const spans = root.listNodes().filter((n) => n.getMesh()).map((n) => ({ n, loose: /~far|^collider_/.test(n.getName()), ...getBounds(n) }));
+const extent = (b) => b.max.map((v, i) => v - b.min[i]), middle = (b) => b.max.map((v, i) => (v + b.min[i]) / 2), widest = (b) => Math.max(...extent(b));
+const small = spans.filter((b) => !b.loose && widest(b) < FINE), median = (l) => l.sort((a, b) => a - b)[l.length >> 1];
+const heart = [0, 1, 2].map((i) => median(small.map((b) => middle(b)[i])));
+const house = small.filter((b) => [0, 1, 2].every((i) => b.max[i] < heart[i] + FINE / 2 && b.min[i] > heart[i] - FINE / 2));
+const grid = { min: [0, 1, 2].map((i) => Math.min(...house.map((b) => b.min[i]))), max: [0, 1, 2].map((i) => Math.max(...house.map((b) => b.max[i]))) };
+const centre = middle(grid), step = widest(grid) / 65534;      // as gltf-transform rounds: 32767 steps to either side
+const coarser = new Map();
+for (const b of spans) if (!house.includes(b)) {
+  const k = 2 ** Math.max(0, Math.ceil(Math.log2(Math.max(...extent(b).map((v, i) => v / ((grid.max[i] - grid.min[i]) * 0.98)))))), e = [];
+  const t = middle(b).map((v, i) => centre[i] * (1 - k) + step * Math.round((v - centre[i]) / step));
+  if (b.n.getTranslation().some((v) => v) || b.n.getScale().some((v) => v !== 1)) throw new Error(`${b.n.getName()}: expected a mesh without a transform`);
+  for (const p of b.n.getMesh().listPrimitives()) {
+    const a = p.getAttribute("POSITION").clone();
+    for (let i = 0; i < a.getCount(); i++) { a.getElement(i, e); a.setElement(i, e.map((v, j) => (v - t[j]) / k)); }
+    p.setAttribute("POSITION", a);
+  }
+  b.n.setScale([k, k, k]).setTranslation(t);
+  if (!b.loose) coarser.set(k, (coarser.get(k) ?? 0) + 1);
+}
+await doc.transform(meshopt({ encoder: MeshoptEncoder, level: "medium", quantizePosition: 16, quantizationVolume: "scene", quantizeTexcoord: 16, quantizeColor: 16, quantizeNormal: 8 }));
+const left = Math.max(...[0, 1, 2].map((i) => getBounds(root.getDefaultScene()).max[i] - Math.max(...spans.map((b) => b.max[i]))).map(Math.abs));
+console.log(`PACK points rounded to ${(step * 1000).toFixed(2)} mm on one grid: ${house.length} meshes; ${[...coarser].sort((a, b) => a[0] - b[0]).map(([k, n]) => `${n} in steps of ${(k * step * 1000).toFixed(2)}`).join(", ") || "none coarser"}; ${spans.filter((b) => b.loose).length} off the grid; edges moved by ${(left * 1000).toFixed(1)} mm`);
 await io.write(out, doc);
 await sharp(path.join(raw, "sky.png")).webp({ quality: 82 }).toFile(out.replace(/\.glb$/, ".sky.webp"));
 const mb = (b) => (b / 1e6).toFixed(2) + " MB", size = (await stat(out)).size;

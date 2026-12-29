@@ -17,9 +17,23 @@ def web_material(key, **info):
     return TABLE[key]["_m"]
 
 
-def put(name, V, T, uv0, mats_, MI, color=None, uv1=None, leaf=None):
+# the place itself: all parts but those that are far larger than a house, such as the land around it
+_ends = [(i.V.min(0), i.V.max(0)) for i in solid if i.name != CFG["ground"] and np.ptp(i.V, 0).max() < 90]
+CORE = np.array([np.min([a for a, _ in _ends], 0) - 1, np.max([b for _, b in _ends], 0) + 1])
+
+
+def put(name, V, T, uv0, mats_, MI, color=None, uv1=None, leaf=None, whole=False):
     """One exported mesh. color is stored as given (0..1, already packed). Large ones are cut up, so the phone can skip what is out of view."""
     MI = np.asarray(MI)
+    # what lies far out is stored on a coarser grid (pack.mjs), so it must not share a mesh with what one can touch
+    out = ((V[T] < CORE[0]) | (V[T] > CORE[1])).any((1, 2)) if leaf is None and not whole and not name.startswith("collider_") else np.zeros(len(T), bool)
+    if out.any():
+        here = np.zeros(len(V), bool)                # the first ring of what lies outside is in both: where the two grids meet no crack may show
+        here[T[~out].ravel()] = True
+        for n_, q_ in ((name, ~out | here[T].any(1)), (name + "~far", out)):
+            if q_.any():
+                put(n_, V, T[q_], uv0[q_], mats_, MI[q_], color, None if uv1 is None else uv1[q_], whole=True)
+        return None
     if len(T) > 9000 and not name.startswith("collider_") and leaf is None:
         c = V[T].mean(1)
         ax = int(np.ptp(c, 0).argmax())
@@ -30,7 +44,7 @@ def put(name, V, T, uv0, mats_, MI, color=None, uv1=None, leaf=None):
         k = m <= np.median(m) if m.min() < np.median(m) < m.max() else k
         if 0 < k.sum() < len(k):
             for n_, q_ in (("a", k), ("b", ~k)):
-                put(name + "." + n_, V, T[q_], uv0[q_], mats_, MI[q_], color, None if uv1 is None else uv1[q_])
+                put(name + "." + n_, V, T[q_], uv0[q_], mats_, MI[q_], color, None if uv1 is None else uv1[q_], whole=True)
             return None
     used_v, inv = np.unique(T.ravel(), return_inverse=True)
     o = solid_mesh(name, V[used_v], inv.reshape(-1, 3), uv0, MI, mats_)
@@ -263,11 +277,11 @@ for kind, home in ((k, h) for k in ("glass", "frosted", "water") for h in range(
             c = next(m.color for m in MATS.values() if m.kind == kind)
             put(tag(home) + ("doors " if on_door else "") + kind, np.concatenate(vs), ts, np.zeros((len(ts), 3, 2)), [web_material(kind, kind=kind, colour=[round(float(x), 3) for x in c])], np.zeros(len(ts)), leaf=np.concatenate(ls) if on_door else None)
 
-if cards:
-    if any(i.layout >= 0 for i in cards):
-        raise SystemExit("Plants on cards are drawn in every layout: put them in a collection that all layouts share.")
+for home in sorted({i.layout for i in cards}):            # those that all layouts share, then those of each layout
     vs, ts, us, cs, n = [], [], [], [], 0
     for it, l in zip(cards, PLL):
+        if it.layout != home:
+            continue
         W = np.array(it.ob.matrix_world)
         for q in CARD[it.src]:
             p = np.array([x[0] for x in q]) @ W[:3, :3].T + W[:3, 3]
@@ -278,7 +292,7 @@ if cards:
             h = np.array([.5, .5, 1.0, 1.0]) if abs(p[0, 2] - p[2, 2]) > 1e-3 else np.array([.85] * 4)
             cs.append(pack(np.maximum(l * .75, .02) * h[:, None]))          # leaves look in all directions, not only at the sun
             n += 4
-    put("plants", np.concatenate(vs), np.array(ts), np.array(us), [web_material("plants", kind="plants", map="plants.png", wrap="clamp", vertex="light")], np.zeros(len(ts)), np.concatenate(cs))
+    put(tag(home) + "plants", np.concatenate(vs), np.array(ts), np.array(us), [web_material("plants", kind="plants", map="plants.png", wrap="clamp", vertex="light")], np.zeros(len(ts)), np.concatenate(cs))
 
 # ------------------------------------------------------------------ what you can bump into
 passes = lambda n: n.startswith("nocollide_") or has(n, CFG["nocollide"]) and not has(n, CFG["solid"])
@@ -356,7 +370,8 @@ for it in solid:
             bm.verts.index_update()
             hv, ht = np.array([x.co for x in bm.verts]).reshape(-1, 3), np.array([[x.index for x in f.verts] for f in bm.faces]).reshape(-1, 3)
             bm.free()
-            if 0 < len(ht) <= 700:
+            # never a hull round land or a long wall: it would close the hole in which the cellar lies, and be a floor in the middle of its rooms
+            if 0 < len(ht) <= 700 or np.ptp(pts, 0).max() > 10:
                 add_shape(hv, ht)
                 continue
         bm = bmesh.new()
@@ -379,6 +394,9 @@ if gr:                                             # the edge of the plot
     lo_, hi_ = gr[0].V.min(0) + .4, gr[0].V.max(0) - .4
     for a_, b_ in (((lo_[0], lo_[1]), (hi_[0], lo_[1])), ((hi_[0], lo_[1]), (hi_[0], hi_[1])), ((hi_[0], hi_[1]), (lo_[0], hi_[1])), ((lo_[0], hi_[1]), (lo_[0], lo_[1]))):
         add_shape(np.array([(*a_, lo_[2] - 2), (*b_, lo_[2] - 2), (*b_, hi_[2] + 4), (*a_, hi_[2] + 4)]), np.array([(0, 1, 2), (0, 2, 3)]))
+for x0_, y0_, x1_, y1_, z0_, z1_ in CFG.get("guards", []):      # where nobody may go, though nothing stands there: x0, y0, x1, y1, z0, z1 in Blender's metres
+    add_shape(np.array([(x_, y_, z_) for z_ in (z0_, z1_) for x_, y_ in ((x0_, y0_), (x1_, y0_), (x1_, y1_), (x0_, y1_))]) * UNIT,
+              np.array([(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), *[t for i in range(4) for t in ((i, (i + 1) % 4, 4 + (i + 1) % 4), (i, 4 + (i + 1) % 4, 4 + i))]]))
 REPORT["collision_triangles"], REPORT["walk_through_objects"] = 0, skipped
 for nm, (cv, ct) in zip([f"collider_layout{k}" for k in range(len(LAYOUTS))] + ["collider_world"], SHAPES):
     if cv:

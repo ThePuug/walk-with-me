@@ -2,6 +2,7 @@ import { moved, title } from "virtual:places";
 import { AgXToneMapping, Color, PerspectiveCamera, Raycaster, Scene, SRGBColorSpace, Vector2, WebGLRenderer } from "three";
 import "./style.css";
 import { Controls } from "./controls";
+import { nearFor, ROOMY } from "./depth";
 import { canFillScreen, fillsScreen, onFullscreenChange, opensAsApp, toggleFullscreen } from "./fullscreen";
 import { inRoom, type LayoutRoom, MODELS, type ModelEntry } from "./models";
 import { BODY, Player } from "./player";
@@ -14,7 +15,7 @@ const hud = $("hud"), hint = $("hint"), bar = $("bar"), percent = $("percent"), 
 
 const scene = new Scene();
 scene.background = new Color(0.32, 0.47, 0.72);
-const camera = new PerspectiveCamera(70, 1, 0.05, 900);
+const camera = new PerspectiveCamera(70, 1, 0.1, 900);
 camera.rotation.order = "YXZ";
 const controls = new Controls(canvas, $("stick"));
 let renderer: WebGLRenderer | null = null;
@@ -125,6 +126,8 @@ function frame(now: number): void {
   if (caught && now - aimed > 90) { aimed = now; dot.classList.toggle("door", doorAt(null) !== null); }
   offerLayout();
   renderer.info.reset();
+  const near = nearFor(player.clearance(camera.position, ROOMY + 0.1));
+  if (Math.abs(near / camera.near - 1) > 0.03) { camera.near = near; camera.updateProjectionMatrix(); }
   world.mirrors.draw(renderer, scene, camera);
   renderer.render(scene, camera);
   if (++frames && now - fpsFrom > 1000) { fps = (frames * 1000) / (now - fpsFrom);
@@ -223,7 +226,7 @@ async function open(m: ModelEntry): Promise<void> {
       bar.style.transform = `scaleX(${f})`;
       bar.parentElement!.setAttribute("aria-valuenow", String(Math.round(f * 100)));
       percent.textContent = f >= 1 ? "Getting ready…" : `${Math.round(f * 100)} %`;
-    });
+    }, m.reflect);
     // finished too late, after another choice or an error: throw it away
     loading.then((w) => { if (me !== run) w.dispose(); }, () => undefined);
     const w = await Promise.race([loading, stuck]);

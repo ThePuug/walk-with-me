@@ -23,24 +23,32 @@ npm run models -- my-room               one place
 npm run models -- my-room --build       makes the .blend first, with the steps under "build"
 npm run models -- my-room --samples 64  quick and grainy, to check a change
 npm run check:baked                     is baked/ made from the files that are here?
+npm run check:flicker -- my-room        does anything flicker in the finished model?
 ```
 
 Blender opens the `.blend`, exports and quits without saving; the script compares the file before and after and stops if it changed. A graphics card that Cycles knows is needed for anything but patience.
 
 - Modifiers are applied, sizes are metres.
-- Dense objects are thinned out until the triangle budget is met: downloaded models first; what scripts draw keeps its shape up to `keep_below` triangles.
+- Dense objects are thinned out until the triangle budget is met: downloaded models first; what scripts draw keeps its shape up to `keep_below` triangles for each separate part.
 - Every material becomes one colour picture of 2048 px or less. Procedural materials are baked.
 - Lamps, sun and sky are baked into light maps (large faces) and vertex colours (everything else). Each light map has its own range, so that dim rooms keep fine steps.
 - **Only what has changed is calculated again.** `viewer/raw/light` keeps finished light (`export/lightstore.py`), `viewer/raw/ktx` the compressed pictures. The key is everything that has a say in the light: every mesh, lamp and material that is there, the sky, the rays, the script `stage2.py`. Entries that nobody has used for 14 days are deleted.
+- **So is the preparation.** `viewer/raw/thin` keeps large models thinned to web size, `viewer/raw/flat` how a light map is laid out: together they save some minutes in a big place. All folders below `viewer/raw` may be deleted at any time.
+- **Stains on plain walls** have three causes that look alike. Too few rays: raise `samples`. Compression: light maps are packed without rate-distortion optimisation, which leaves squares. Points under a wall or a cupboard that catch a trace of light: the exporter finds them with a ray and fills them. To see the light as it was calculated, set `LIGHT_RAW` to a folder before the export.
 - **Thin edges**, like the edge of a table top, are narrower than a pixel of the light map. They get a strip of their own there (`thin_edges()` in `export/stage2.py`).
 - **Joints** (`export/stitch.py`): where one piece ends in the middle of another's edge, the edge gets a point there, and all pieces are rounded on one common grid. Otherwise hairline cracks open between them.
+- **One grid.** Points are stored in whole steps of one grid for the whole place, so that faces a few millimetres apart stay apart. Land that reaches far beyond the place goes into meshes of its own (`~far`) with coarser steps.
 - Geometry is packed with meshopt, pictures with KTX2.
+
+### Flicker
+
+Two faces in the same place, or nearly, change places from one picture to the next (z-fighting). `npm run check:flicker` finds them in the finished `.glb`. It goes everywhere a visitor can walk, looks at every overlap of two materials from there, near and far, with doors shut and open, and reports those that are closer together than the depth buffer can tell apart from that distance: about 0.1 mm across a room, 1 mm from 25 m, 5 mm from 60 m. Every line names the place, the materials, the gap there is and the gap it needs. It ends with an error if it finds any. `--all` also lists overlaps within one material, `--json FILE` writes everything down.
 
 ## `models.json`
 
 | Key | Meaning |
 |---|---|
-| `title`, `page` | What the page shows: name, `line` below it, and `layouts`: the texts of the button and the rooms (x0, y0, x1, y1) it shows in. In a house with several floors a room also has its heights: x0, y0, x1, y1, z0, z1. `bright`: how bright the picture is in each layout, compared with what eyes would get used to; it can also stand in one entry of `layouts` and then counts in that room only |
+| `title`, `page` | What the page shows: name, `line` below it, and `layouts`: the texts of the button and the rooms (x0, y0, x1, y1) it shows in. In a house with several floors a room also has its heights: x0, y0, x1, y1, z0, z1. `bright`: how bright the picture is in each layout, compared with what eyes would get used to; it can also stand in one entry of `layouts` and then counts in that room only. `reflect`: x, y, z of the spot whose surroundings everything shiny reflects, for a start in front of something colourful |
 | `blend`, `build` | The file, and the Blender arguments of each step that makes it |
 | `inputs` | Files and folders the place is made from. `check:baked` compares them with what `baked/` was made from |
 | `samples` | Light rays per point, 256 if not given. Several small lamps in a dim room need more, or door frames get grainy |
@@ -51,9 +59,10 @@ Blender opens the `.blend`, exports and quits without saving; the script compare
 | `triangles` | The budget, shared by the whole place: raise it when the place grows. `keep_below`, `detail_at_least`, `more_detail`, `wire_sides`: see `export/export_glb.py` |
 | `lightmaps` | Name, size in pixels, collections (`*` is the rest). `every_layout`: shared walls that get their light once for each layout. `coarse`: packed four times smaller, for places where stone or wood hides the loss |
 | `by_points` | Parts, by a word in their name, that get their light at their corners instead of in the light map |
-| `cards`, `slices` | Plants that become pictures on crossed cards |
+| `cards`, `slices` | Plants that become pictures on crossed cards. They may stand in one layout only |
 | `ground`, `hills` | A terrain object, and invented hills with trees around it |
 | `nocollide`, `solid` | Words in names: can be walked through, or not |
+| `guards` | Boxes that nobody can enter although nothing is seen there, `[x0, y0, x1, y1, z0, z1]`: a fence round the land, a railing that is not drawn |
 | `spawn` | Start point and direction |
 | `doors_at_least` | For the tests |
 

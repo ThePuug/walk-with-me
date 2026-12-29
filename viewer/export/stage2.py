@@ -1,5 +1,8 @@
 # Second half of export_glb.py: pictures, light and the files. It shares the names of the first half.
+from concurrent.futures import ThreadPoolExecutor
+
 import bmesh  # noqa: used by stage3
+from mathutils.bvhtree import BVHTree
 
 REPORT["baked_procedural"] = []
 
@@ -75,14 +78,15 @@ def glow(m, flat_uv):
 import lightstore  # noqa: E402
 
 STORE = os.path.join(os.path.dirname(HERE), "raw", "light")
-with open(os.path.join(HERE, "stage2.py"), "rb") as f_:      # a change in this file makes all light and all pictures new
-    METHOD = __import__("hashlib").sha256(f_.read()).hexdigest()
+with open(os.path.join(HERE, "stage2.py"), "rb") as f_:      # a change in this file makes all light new, one in its first half all pictures as well
+    text_ = f_.read()
+METHOD, PICTURES = hashlib.sha256(text_).hexdigest(), hashlib.sha256(text_.split(b"- 4. " + b"light")[0]).hexdigest()
 
 
 def shoot(path, w, h):
     STUDIO.render.resolution_x, STUDIO.render.resolution_y, STUDIO.render.resolution_percentage = w, h, 100
     STUDIO.render.filepath = path
-    lightstore.keep_file(STORE, lightstore.picture_key(STUDIO, METHOD, w, h), path, lambda: bpy.ops.render.render(write_still=True, scene=STUDIO.name))
+    lightstore.keep_file(STORE, lightstore.picture_key(STUDIO, PICTURES, w, h), path, lambda: bpy.ops.render.render(write_still=True, scene=STUDIO.name))
 
 
 def pixels(path):
@@ -503,6 +507,11 @@ for v in CFG.get("light_off", []):
             o.hide_render = True
 bpy.context.window.scene = S
 ONE = {g["name"] for g in CFG["lightmaps"] if g.get("one_surface")}      # walls and ceilings, often built from several pieces
+FLAT = os.path.join(os.path.dirname(HERE), "raw", "flat")
+os.makedirs(FLAT, exist_ok=True)
+for f_ in os.scandir(FLAT):
+    if time.time() - f_.stat().st_mtime > 14 * 86400:
+        os.remove(f_.path)
 OWN, LMO, HOME = {}, [], {}                        # HOME: which layout an object to be baked belongs to
 for name, size, lst, planar, home in groups:
     V, T, U, M, names = join(lst)
@@ -518,28 +527,40 @@ for name, size, lst, planar, home in groups:
         lo_, hi_ = V.min(0)[:2], V.max(0)[:2]
         l2.data.foreach_set("uv", (((V[T.ravel()][:, :2] - lo_) / (hi_ - lo_)) * .998 + .001).astype(np.float32).ravel())
     else:
-        bpy.ops.object.select_all(action="DESELECT")
-        o.select_set(True)
-        bpy.context.view_layer.objects.active = o
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0, area_weight=0, correct_aspect=False, scale_to_bounds=False)
-        bpy.ops.uv.select_all(action="SELECT")
-        bpy.ops.uv.average_islands_scale()
-        bpy.ops.object.mode_set(mode="OBJECT")
-        u = np.empty(len(T) * 6, np.float32)
-        o.data.uv_layers["LM"].data.foreach_get("uv", u)
-        q = u.reshape(-1, 3, 2).astype(float)
-        OWN[name] = thin_edges(V, T, q, size)
-        o.data.uv_layers["LM"].data.foreach_set("uv", q.astype(np.float32).ravel())
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.uv.select_all(action="SELECT")
-        bpy.ops.uv.pack_islands(rotate=True, rotate_method="AXIS_ALIGNED", margin_method="FRACTION", margin=1.6 / size, shape_method="CONCAVE")
-        bpy.ops.object.mode_set(mode="OBJECT")
-        u = np.empty(len(T) * 6, np.float32)
-        o.data.uv_layers["LM"].data.foreach_get("uv", u)     # l2 is no longer valid after edit mode
-        q = u.reshape(-1, 3, 2)
+        h = hashlib.sha256(f"1 {size} {bpy.app.version_string}".encode())      # laying a house out flat takes minutes: what has not changed comes from raw/flat
+        for x_ in (V, T):
+            h.update(np.ascontiguousarray(np.round(x_, 6)).tobytes())
+        flat_ = os.path.join(FLAT, h.hexdigest()[:32] + ".npz")
+        if os.path.exists(flat_):
+            with np.load(flat_) as z_:
+                u, OWN[name] = z_["u"], z_["own"]
+            os.utime(flat_)
+            o.data.uv_layers["LM"].data.foreach_set("uv", u)
+            q = u.reshape(-1, 3, 2)
+        else:
+            bpy.ops.object.select_all(action="DESELECT")
+            o.select_set(True)
+            bpy.context.view_layer.objects.active = o
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0, area_weight=0, correct_aspect=False, scale_to_bounds=False)
+            bpy.ops.uv.select_all(action="SELECT")
+            bpy.ops.uv.average_islands_scale()
+            bpy.ops.object.mode_set(mode="OBJECT")
+            u = np.empty(len(T) * 6, np.float32)
+            o.data.uv_layers["LM"].data.foreach_get("uv", u)
+            q = u.reshape(-1, 3, 2).astype(float)
+            OWN[name] = thin_edges(V, T, q, size)
+            o.data.uv_layers["LM"].data.foreach_set("uv", q.astype(np.float32).ravel())
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.uv.select_all(action="SELECT")
+            bpy.ops.uv.pack_islands(rotate=True, rotate_method="AXIS_ALIGNED", margin_method="FRACTION", margin=1.6 / size, shape_method="CONCAVE")
+            bpy.ops.object.mode_set(mode="OBJECT")
+            u = np.empty(len(T) * 6, np.float32)
+            o.data.uv_layers["LM"].data.foreach_get("uv", u)     # l2 is no longer valid after edit mode
+            q = u.reshape(-1, 3, 2)
+            np.savez(flat_, u=u, own=OWN[name])
         P = V[T]
         ar = np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1).sum() / 2
         au = np.abs(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])).sum() / 2
@@ -652,11 +673,21 @@ def denoised(a):
     return np.maximum(out, 0)
 
 
+def rows(f, n, pad, parts=24):
+    """The same for bands of rows, on all cores: f(rows of a band, with `pad` more on both sides) gives the band."""
+    e = np.linspace(0, n, parts + 1).astype(int)
+    with ThreadPoolExecutor(max(2, (os.cpu_count() or 4) - 2)) as ex:
+        return np.concatenate(list(ex.map(lambda q: f(np.arange(q[0] - pad, q[1] + pad) % n), zip(e, e[1:]))))
+
+
 def quieter(a):
     """Removes single hot or cold pixels that are left, without softening shadow edges."""
-    med = np.median(np.stack([np.roll(a, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1)]), 0)
-    d = np.abs(a - med).max(-1, keepdims=True)
-    return np.where(d > .25 * (med.max(-1, keepdims=True) + .02), med, .5 * a + .5 * med)
+    def part(r):
+        b = a[r]
+        med = np.median(np.stack([np.roll(b, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1)]), 0)
+        d = np.abs(b - med).max(-1, keepdims=True)
+        return np.where(d > .25 * (med.max(-1, keepdims=True) + .02), med, .5 * b + .5 * med)[1:-1]
+    return rows(part, len(a), 1)
 
 
 def islands(o, size):
@@ -694,6 +725,105 @@ def islands(o, size):
     return core, wide
 
 
+_solid = {}
+
+
+def solids(layout):
+    """Everything with a light map of its own in this layout, to be asked quickly for what lies in front of a point."""
+    if layout not in _solid:
+        vs, fs, n = [], [], 0
+        for _, _, ob, *_ in LMO:
+            if HOME[ob.name] in (-1, layout):
+                v, t, m_ = np.empty(len(ob.data.vertices) * 3), np.empty(len(ob.data.polygons) * 3, np.int32), np.array(ob.matrix_world)
+                ob.data.vertices.foreach_get("co", v)
+                ob.data.loops.foreach_get("vertex_index", t)
+                vs.append(v.reshape(-1, 3) @ m_[:3, :3].T + m_[:3, 3])
+                fs.append(t.reshape(-1, 3) + n)
+                n += len(vs[-1])
+        _solid[layout] = BVHTree.FromPolygons(np.concatenate(vs).tolist(), np.concatenate(fs).tolist(), all_triangles=True)
+    return _solid[layout]
+
+
+def unseen(a, core, o, size):
+    """Points of a light map that nobody can ever see: under a wall, behind a cupboard. They are dark but for a trace of stray light, and that would
+    leave dark dots all along the edge where the wall stands. Only dark points are looked at, and a ray decides: does something lie right on this
+    point, or is it inside a solid? A real shadow stays as it is."""
+    l = a @ np.array([.2126, .7152, .0722], np.float32)
+    s, w = np.zeros_like(l), np.zeros_like(l)
+    for i in range(-1, 2):                         # a little smoother first, or the grain of the light would make half of all points look dark
+        for j in range(-1, 2):
+            k = np.roll(core, (i, j), (0, 1)) == core
+            s += np.where(k, np.roll(l, (i, j), (0, 1)), 0)
+            w += k
+    s = np.where(core >= 0, s / np.maximum(w, 1), 0)
+    near = s.copy()
+    for r in (2, 5, 9, 14):
+        for i, j in ((0, 1), (1, 0), (0, -1), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            q = (i * r, j * r)
+            near = np.maximum(near, np.where(np.roll(core, q, (0, 1)) == core, np.roll(s, q, (0, 1)), 0))
+    maybe = (core >= 0) & (l > 1e-7) & (np.minimum(s, 2 * l) < .3 * near)
+    me, out, n = o.data, np.zeros(core.shape, bool), 0
+    v = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", v)
+    m_ = np.array(o.matrix_world)
+    v = v.reshape(-1, 3) @ m_[:3, :3].T + m_[:3, 3]
+    t, u = np.empty(len(me.polygons) * 3, np.int32), np.empty(len(me.polygons) * 6, np.float32)
+    me.loops.foreach_get("vertex_index", t)
+    me.uv_layers["LM"].data.foreach_get("uv", u)
+    cast = solids(NOW["layout"]).ray_cast
+    for tri, (p, q, r) in zip(t.reshape(-1, 3), u.reshape(-1, 3, 2).astype(float) * size):
+        x0, y0 = np.floor(np.minimum(np.minimum(p, q), r)).astype(int).clip(0, size - 1)
+        x1, y1 = np.ceil(np.maximum(np.maximum(p, q), r)).astype(int).clip(1, size)
+        d = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+        if abs(d) < 1e-9 or x1 <= x0 or y1 <= y0 or not maybe[y0:y1, x0:x1].any():
+            continue
+        yy, xx = np.nonzero(maybe[y0:y1, x0:x1])
+        X, Y_ = xx + x0 + .5, yy + y0 + .5
+        b = ((X - p[0]) * (r[1] - p[1]) - (Y_ - p[1]) * (r[0] - p[0])) / d
+        c = ((q[0] - p[0]) * (Y_ - p[1]) - (q[1] - p[1]) * (X - p[0])) / d
+        k = (b >= -1e-6) & (c >= -1e-6) & (b + c <= 1 + 1e-6)
+        if not k.any():
+            continue
+        A, B, C_ = v[tri]
+        no = np.cross(B - A, C_ - A)
+        ln = np.linalg.norm(no)
+        if ln < 1e-12:
+            continue
+        no = Vector(no / ln)
+        P = A + b[k, None] * (B - A) + c[k, None] * (C_ - A)
+        for w, i, j in zip(P, yy[k] + y0, xx[k] + x0):
+            hit, hn, _, far = cast(Vector(w) + no * (.0004 * UNIT), no, 12 * UNIT)
+            n += 1
+            if hit is not None and (hn.dot(no) > .05 or far < .008 * UNIT):
+                out[i, j] = True
+    say(f"    {int(out.sum())} of {n} dark points lie under something and take the light of their surroundings")
+    return out
+
+
+def lend(a, core, blind):
+    """Points without light of their own take that of the nearest points on the same surface, ring by ring. What lies beside them in the map by chance
+    has no say in it."""
+    n, want = len(core), np.flatnonzero((core >= 0) & (blind | (a.sum(-1) <= 1e-7)))
+    f, c, has_ = a.reshape(-1, 3), core.ravel(), ((core >= 0) & ~blind & (a.sum(-1) > 1e-7)).ravel()
+    f[want] = 0
+    for _ in range(60):
+        if not len(want):
+            break
+        s, w = np.zeros((len(want), 3), np.float32), np.zeros(len(want), np.float32)
+        for d in (1, -1, n, -n, n + 1, n - 1, 1 - n, -1 - n):
+            q = (want + d) % (n * n)
+            k = has_[q] & (c[q] == c[want])
+            s[k] += f[q[k]]
+            w += k
+        k = w > 0
+        if not k.any():
+            break
+        f[want[k]] = s[k] / w[k, None]
+        has_[want[k]] = True
+        want = want[~k]
+    return a
+
+
 def apart(a, core, wide):
     """Takes the grain out of a light map without mixing surfaces that only happen to lie side by side in it: neighbours are
     cleaned in different passes, and in each pass the space of all others is filled with the light of the surfaces themselves."""
@@ -725,15 +855,20 @@ def calm(a, reach=2, k=.16, wide=None):
     """Evens out the rest of the grain but keeps shadow edges: neighbours count only if they are about equally bright."""
     for _ in range(2):
         l = np.log(a @ np.array([.2126, .7152, .0722], np.float32) + 4e-3)
-        s, w = np.zeros_like(a), np.zeros(l.shape, np.float32)
-        for i in range(-reach, reach + 1):
-            for j in range(-reach, reach + 1):
-                q = np.exp(-((np.roll(l, (i, j), (0, 1)) - l) / k) ** 2 - (i * i + j * j) / 5)
-                if wide is not None:
-                    q = q * (np.roll(wide, (i, j), (0, 1)) == wide)
-                s += np.roll(a, (i, j), (0, 1)) * q[..., None]
-                w += q
-        a = s / w[..., None]
+
+        def part(r, a=a, l=l):
+            A, L, G, mid = a[r], l[r], None if wide is None else wide[r], slice(reach, len(r) - reach)
+            s, w = np.zeros_like(A[mid]), np.zeros(L[mid].shape, np.float32)
+            for i in range(-reach, reach + 1):
+                y = slice(reach - i, len(r) - reach - i)
+                for j in range(-reach, reach + 1):
+                    q = np.exp(-((np.roll(L[y], j, 1) - L[mid]) / k) ** 2 - (i * i + j * j) / 5)
+                    if G is not None:
+                        q = q * (np.roll(G[y], j, 1) == G[mid])
+                    s += np.roll(A[y], j, 1) * q[..., None]
+                    w += q
+            return s / w[..., None]
+        a = rows(part, len(a), reach)
     return a
 
 
@@ -779,6 +914,10 @@ for (name, size, o, im, names), again in [(g, k) for g in LMO for k in (WAYS if 
         im.pixels.foreach_get(a)
         a = a.reshape(size, size, 4)[..., :3]
         core, wide = islands(o, size)              # the denoiser gives up where many small pieces lie side by side, calm() does the rest
+        if os.environ.get("LIGHT_RAW"):            # to look into stains: the light as it was calculated, before anything is smoothed
+            os.makedirs(os.environ["LIGHT_RAW"], exist_ok=True)
+            np.savez(os.path.join(os.environ["LIGHT_RAW"], f"{name}@{again}.npz"), a=a.astype(np.float16), core=core.astype(np.int16), wide=wide.astype(np.int16))
+        lend(a, core, unseen(a, core, o, size))
         l = calm(quieter(apart(a, core, wide)), wide=wide)
         return l.astype(np.float32), np.packbits(a.sum(-1) > 1e-7)
     if BAKE:
@@ -800,7 +939,10 @@ for (name, size, o, im, names), again in [(g, k) for g in LMO for k in (WAYS if 
     # 8 bits for 0..6 leave a dim room only some 35 steps, which shows as blotches: every map gets a range of its own.
     # Only the brightest spots right beside a lamp are cut off
     LMAX[name] = float(np.clip(np.percentile(l[used], 99.7) * 1.25, .8, RANGE)) if BAKE else RANGE
-    store(os.path.join(OUT, f"light_{name}.png"), np.dstack([srgb(l / LMAX[name]), np.ones((size, size))]), True)
+    # A dim wall has some 60 steps of brightness, and their edges would show as contour lines: a fixed pattern of 4 x 4 points below one step hides them.
+    # It is the same in every block of the compression, so it costs hardly any bytes
+    fine_ = np.tile((np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + .5) / 16 - .5, (size // 4, size // 4))[..., None] / 255
+    store(os.path.join(OUT, f"light_{name}.png"), np.dstack([np.clip(srgb(l / LMAX[name]) + fine_, 0, 1), np.ones((size, size))]), True)
     say("  light map", name, "done, mean", round(float((l @ Y).mean()), 3), "range", round(LMAX[name], 2))
 
 
@@ -833,6 +975,7 @@ def vertex_light(o):
     return lightstore.keep(STORE, lightstore.key(S, o, METHOD, "points"), lit)[0] if BAKE else np.ones((len(o.data.vertices), 3))
 
 
+S.cycles.samples = min(SPP, 512)
 for c in VCS:
     show(layout=max(0, c["home"]))
     c["VL"] = vertex_light(c["o"])
@@ -843,7 +986,7 @@ SUNS = [o for o in bpy.data.objects if o.type == "LIGHT" and o.data.type == "SUN
 DL = []
 if DO:
     show(doors=True)
-    S.cycles.samples = SPP * 2                     # the best of several is also the noisiest of several
+    S.cycles.samples = min(SPP * 2, max(SPP, 512))      # the best of several is also the noisiest of several; beyond that more rays are not seen on such small things
     best = [np.zeros((len(d[2]), 3)) for d in DO]
     for pose in (None, 0, 8, 16):
         for (o, a, lf, *_), b in zip(DO, best):
@@ -967,7 +1110,6 @@ def even_out(VL, T, rounds=3, k=.35, same=None):
     return VL
 
 
-from mathutils.bvhtree import BVHTree
 
 
 def tree_of(lst):
