@@ -37,6 +37,7 @@ export class Player {
   private readonly tri = new Vector3();
   private readonly cap = new Vector3();
   private readonly push = new Vector3();
+  private readonly nearest = { point: new Vector3(), distance: 0, faceIndex: 0 };
 
   /** blocks: what stands in the way for the time being, besides the walls (shut doors). */
   constructor(public bvh: MeshBVH, private readonly spawn: Vector3, private readonly blocks: () => Iterable<Block> = () => []) {
@@ -81,6 +82,13 @@ export class Player {
       return;
     }
     this.feet.set(x, y, z);                           // nowhere to go: walking pushes them out
+  }
+
+  /** Metres from the eye to the nearest thing one can bump into, doors and furniture too; no more than `most`. */
+  clearance(eye: Vector3, most: number): number {
+    let d = this.bvh.closestPointToPoint(eye, this.nearest, 0, most)?.distance ?? most;
+    for (const b of this.blocks()) d = Math.min(d, b.box.distanceToPoint(eye));
+    return d;
   }
 
   /** Room for the whole body here, with the feet on this floor and not on something that stands on it? Leaning against a wall is fine. */

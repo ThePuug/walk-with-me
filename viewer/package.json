@@ -15,6 +15,7 @@
     "test:browser": "playwright test",
     "models": "node export/make-models.mjs",
     "check:baked": "node export/check-baked.mjs",
+    "check:flicker": "node --max-old-space-size=12000 export/check-flicker.mjs",
     "check:dist": "node export/check-dist.mjs",
     "deploy:preview": "node export/deploy.mjs preview",
     "deploy:live": "node export/deploy.mjs live",
