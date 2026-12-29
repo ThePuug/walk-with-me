@@ -940,8 +940,8 @@ for (name, size, o, im, names), again in [(g, k) for g in LMO for k in (WAYS if 
     # Only the brightest spots right beside a lamp are cut off
     LMAX[name] = float(np.clip(np.percentile(l[used], 99.7) * 1.25, .8, RANGE)) if BAKE else RANGE
     # A dim wall has some 60 steps of brightness, and their edges would show as contour lines: a fixed pattern of 4 x 4 points below one step hides them.
-    # It is the same in every block of the compression, so it costs hardly any bytes
-    fine_ = np.tile((np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + .5) / 16 - .5, (size // 4, size // 4))[..., None] / 255
+    # Furniture has a grain of its own and does without: the pattern costs some bytes
+    fine_ = (name.split("@")[0] in ONE) * np.tile((np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + .5) / 16 - .5, (size // 4, size // 4))[..., None] / 255
     store(os.path.join(OUT, f"light_{name}.png"), np.dstack([np.clip(srgb(l / LMAX[name]) + fine_, 0, 1), np.ones((size, size))]), True)
     say("  light map", name, "done, mean", round(float((l @ Y).mean()), 3), "range", round(LMAX[name], 2))
 

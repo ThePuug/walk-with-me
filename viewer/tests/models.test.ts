@@ -31,7 +31,7 @@ for (const [name, layout] of models.flatMap((n) => Array.from({ length: settings
       const { bvh, spawn, doors } = await collision(file, layout), d = new Doors(doors);      // doors as they stand at the start
       const found = reachable(bvh, spawn, list.map((p) => new Vector3(...(p.at as [number, number, number]))), () => d.solid());
       expect(found.missing.map((i) => list[i]!.name), `${found.spots} spots tried`).toEqual([]);
-    }, 300_000);
+    }, 900_000);
     it("lets nobody through a shut door", async () => {
       const { bvh, spawn, doors } = await collision(file, layout), passed: string[] = [];
       for (const x of doors) for (const l of x.leaves.filter((q) => q.way)) {

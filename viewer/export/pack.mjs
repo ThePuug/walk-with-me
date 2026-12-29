@@ -16,17 +16,19 @@ const doc = await io.read(path.join(raw, "scene.glb"));
 const info = JSON.parse(await readFile(path.join(raw, "scene.json"), "utf8"));
 const root = doc.getRoot();
 
-// Light maps need smooth gradients (UASTC), and without rate-distortion optimisation: that saves a quarter of the bytes by using similar blocks
-// again, which shows as squares on dim, plain walls. Measured on a house: error 2.3 % with it, 0.8 % without. Colour pictures take a quarter of the space as ETC1S. So does the light outside:
-// stone, wood and gravel hide what that loses
+// Light maps need smooth gradients (UASTC); colour pictures take a quarter of the space as ETC1S. So does the light outside: stone, wood and gravel hide
+// what that loses. Rate-distortion optimisation (RDO) saves bytes by using similar blocks again. On dim, plain walls that shows as squares, so they get
+// next to none of it; on furniture, with its grain and its cloth, nobody sees it. Measured on a house: error 2.6 % with 0.75, 1.2 % with 0.04
+const uastc = (rdoQualityLevel, uastcLDRQualityLevel) => ({ isUASTC: true, needSupercompression: true, enableRDO: true, rdoQualityLevel, uastcLDRQualityLevel, generateMipmap: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: true });
+const kind = (t) => (t.coarse ? "coarse" : t.plain ? "plain" : true);
 const how = (file, light) => light === "coarse"
   ? { isUASTC: false, qualityLevel: 255, compressionLevel: 3, generateMipmap: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: true }
-  : light
-  ? { isUASTC: true, needSupercompression: true, enableRDO: false, uastcLDRQualityLevel: 2, generateMipmap: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: true }
+  : light === "plain" ? uastc(0.04, 2)
+  : light ? uastc(0.5, 1)
   : { isUASTC: false, qualityLevel: file === "plants.png" ? 200 : 160, compressionLevel: 2, generateMipmap: true, isSetKTX2SRGBTransferFunc: true };
 const jobs = new Map(), want = (file, light) => { if (file && !jobs.has(file)) jobs.set(file, { file: path.join(raw, file), options: how(file, light) }); };
 for (const m of root.listMaterials()) {
-  const t = info.materials[m.getName()], light = t?.coarse ? "coarse" : true;
+  const t = info.materials[m.getName()], light = t && kind(t);
   if (!t) continue;
   want(t.map, false);
   want(t.light, light);
@@ -56,13 +58,13 @@ for (const m of root.listMaterials()) {
     m.getBaseColorTextureInfo().setTexCoord(0).setWrapS(WRAP[t.wrap]).setWrapT(WRAP[t.wrap]);
   }
   if (t.light) {
-    m.setEmissiveTexture(texture(t.light, t.coarse ? "coarse" : true));
+    m.setEmissiveTexture(texture(t.light, kind(t)));
     m.getEmissiveTextureInfo().setTexCoord(1).setWrapS(WRAP.clamp).setWrapT(WRAP.clamp);
   }
   // the light of the second layout travels in a slot that is not used otherwise
   if (t.others?.length > 1) throw new Error("There is room for two layouts only.");
   if (t.others?.length) {
-    m.setOcclusionTexture(texture(t.others[0].light, t.coarse ? "coarse" : true));
+    m.setOcclusionTexture(texture(t.others[0].light, kind(t)));
     m.getOcclusionTextureInfo().setTexCoord(1).setWrapS(WRAP.clamp).setWrapT(WRAP.clamp);
   }
   m.setExtras({ kind: t.kind, picture: Boolean(t.map), vertex: t.vertex ?? null, light: Boolean(t.light), ...(t.range ? { range: t.range } : {}), ...(t.others?.length ? { range2: t.others[0].range } : {}) });

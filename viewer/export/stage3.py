@@ -183,13 +183,13 @@ for name, size, o, im, names in LMO:
             for i in plain:
                 col[mi == i] = by[names[i]].color
             tv = v[t[q]].reshape(-1, 3)
-            m = web_material(f"{name}{' gloss' if gloss else ''}", kind="gloss" if gloss else "matt", light=f"light_{name}.png", range=LMAX[name], coarse=name in COARSE, vertex="colour", others=twice)
+            m = web_material(f"{name}{' gloss' if gloss else ''}", kind="gloss" if gloss else "matt", light=f"light_{name}.png", range=LMAX[name], coarse=name in COARSE, plain=name in ONE, vertex="colour", others=twice)
             put(f"{name} plain{' gloss' if gloss else ''}", tv, np.arange(len(tv)).reshape(-1, 3), np.zeros((q.sum(), 3, 2)), [m], np.zeros(q.sum()), np.repeat(np.sqrt(np.clip(col[q], 0, 1)), 3, 0), u1[q])
     for i, x in enumerate(names):
         q = mi == i
         if x in TILES and q.any():
             twice = [dict(light=f"light_{name}@{k}.png", range=LMAX[f"{name}@{k}"]) for k in WAYS if k] if name in TWICE else []
-            m = web_material(f"{name} | {x}", kind=by[x].kind, light=f"light_{name}.png", range=LMAX[name], coarse=name in COARSE, map=tileof(x), wrap=TILES[x]["wrap"], others=twice)
+            m = web_material(f"{name} | {x}", kind=by[x].kind, light=f"light_{name}.png", range=LMAX[name], coarse=name in COARSE, plain=name in ONE, map=tileof(x), wrap=TILES[x]["wrap"], others=twice)
             put(f"{name} | {x}", v, t[q], u0[q], [m], np.zeros(q.sum()), None, u1[q])
 
 # small things with light per vertex; `leaf` = number of the door leaf of every point, for what moves
