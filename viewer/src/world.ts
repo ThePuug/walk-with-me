@@ -124,7 +124,7 @@ export async function loadWorld(url: string, skyUrl: string | null, bytes: numbe
   for (const c of colliders) c.visible = false;
   const solid = colliders.length ? colliders : visible.filter((o) => !groupName(o).startsWith("nocollide_"));
   if (!solid.length) throw new Error("The model has nothing to stand on.");
-  const tree = (l: Mesh[]): MeshBVH => new MeshBVH(new BufferGeometry().setAttribute("position", new BufferAttribute(worldPositions(l), 3)));
+  const tree = (l: Mesh[]): MeshBVH => new MeshBVH(new BufferGeometry().setAttribute("position", new BufferAttribute(worldPositions(l), 3)), { maxDepth: 64 });      // a whole house goes deeper than the usual 40
   const shared = solid.filter((o) => layoutOf(o) === null), layouts = Math.max(0, ...[...colliders, ...visible].map((o) => (layoutOf(o) ?? -1) + 1));
   const trees = layouts ? Array.from({ length: layouts }, (_, k) => tree(solid.filter((o) => (layoutOf(o) ?? k) === k))) : [tree(solid)];
   const walls = layouts ? tree(shared) : trees[0]!;
