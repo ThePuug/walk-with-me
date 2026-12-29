@@ -910,9 +910,16 @@ for (name, size, o, im, names), again in [(g, k) for g in LMO for k in (WAYS if 
     show(layout=max(0, again))
 
     def lit():
-        bake(o, "IMAGE_TEXTURES")
         a = np.empty(size * size * 4, np.float32)
-        im.pixels.foreach_get(a)
+        for wait in (0, 20):                       # when the memory of the graphics card is full, because something else needs it, Blender bakes black without a word
+            time.sleep(wait)
+            bake(o, "IMAGE_TEXTURES")
+            im.pixels.foreach_get(a)
+            if a.reshape(-1, 4)[:, :3].max() > 1e-6:
+                break
+            say(f"  light map {name} came out black")
+        else:
+            sys.exit(f"The light map {name} came out black twice. Is the memory of the graphics card full? Close other programs that use it.")
         a = a.reshape(size, size, 4)[..., :3]
         core, wide = islands(o, size)              # the denoiser gives up where many small pieces lie side by side, calm() does the rest
         if os.environ.get("LIGHT_RAW"):            # to look into stains: the light as it was calculated, before anything is smoothed

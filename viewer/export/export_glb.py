@@ -643,7 +643,7 @@ for k_ in WAYS:
     outwards([i for i in solid if seen_in(i, k_)], [i for i in solid if i.layout == k_ or i.layout < 0 and k_ == 0])      # before the extra points: they leave joints in which neighbours no longer share an edge
 for it in solid:
     it.solid = it.V, it.T.copy()                   # what you bump into: without the extra points, or a pane with an opening would count as a full one
-    if not it.lm:
+    if not it.lm and any(m.kind != "lit" or max(m.color) > .01 for m in it.mats):      # what only shines needs no light on it: a glowing ridge on the horizon would become millions of points
         finer(it, .28 if it.leaf < 0 else .20)     # doors are large and plain: every step in the light shows
 say("with extra points for the light:", sum(len(i.T) for i in solid))
 sys.path.insert(0, HERE)
