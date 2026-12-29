@@ -36,6 +36,13 @@ describe("doors", () => {
     expect(p.feet.z).toBeGreaterThan(1);
   });
 
+  it("knows how far away a leaf is, wherever it stands", () => {
+    const eye = new Vector3(-0.1, 1.5, 0.6), shut = new Doors([door(0)]), open = new Doors([door(1)]);      // beside the leaf once it is open
+    expect(shut.distance(eye, 3)).toBeCloseTo(0.6 - 0.06 - 0.015, 2);
+    expect(open.distance(eye, 3)).toBeCloseTo(0.4 - 0.06 - 0.015, 2);
+    expect(open.distance(new Vector3(9, 1, 9), 1.3)).toBe(1.3);
+  });
+
   it("shuts a cupboard door only after the drawers behind it are in", () => {
     const front: DoorInfo = { name: "front", open: 0, leaves: [{ i: 0, keys: [[3.5, 0.5, 3.4, 0, 0, 0, 1], [3.5, 0.5, 3.4, 0, -S, 0, S]], box: [0, 0, 0, 1, 1.5, 0.02], all: [0, 0, 0, 1, 1.5, 0.05], way: false }] };
     const other = { ...drawer, name: "drawer beside it", leaves: [{ ...drawer.leaves[0]!, i: 2, keys: [[5, 1, 3.3, 0, 0, 0, 1], [5, 1, 3.7, 0, 0, 0, 1]] }] };

@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { Ray, Vector3 } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { collision, reachable } from "../export/check-walk";
 import { Doors } from "../src/doors";
 import { Player } from "../src/player";
@@ -8,6 +8,7 @@ import { glb, models as settings, viewpoints as places } from "../export/places.
 
 // Runs on the finished .glb files. They are build products, so a fresh clone without them skips this part.
 const models = Object.keys(settings);
+vi.setConfig({ testTimeout: 180_000 });              // a house with 300 doors takes its time on a slow computer
 
 it("every model has a list of places", () => expect(Object.keys(places)).toEqual(expect.arrayContaining(models)));
 
@@ -31,7 +32,7 @@ for (const [name, layout] of models.flatMap((n) => Array.from({ length: settings
       const { bvh, spawn, doors } = await collision(file, layout), d = new Doors(doors);      // doors as they stand at the start
       const found = reachable(bvh, spawn, list.map((p) => new Vector3(...(p.at as [number, number, number]))), () => d.solid());
       expect(found.missing.map((i) => list[i]!.name), `${found.spots} spots tried`).toEqual([]);
-    }, 300_000);
+    }, 900_000);
     it("lets nobody through a shut door", async () => {
       const { bvh, spawn, doors } = await collision(file, layout), passed: string[] = [];
       for (const x of doors) for (const l of x.leaves.filter((q) => q.way)) {

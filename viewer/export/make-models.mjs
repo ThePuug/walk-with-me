@@ -33,7 +33,7 @@ for (const name of names.length ? names : Object.keys(models)) {
   const a = run(blender, ["--background", blend, "--python-exit-code", "1", "--python", path.join(here, "export_glb.py"), "--", name, raw, "--places", dir, "--samples", samples]);
   console.log(a.text.split(/\r?\n/).filter((l) => /^EXPORT|Error|Traceback|line \d+|may not be published/.test(l)).join("\n"));
   if (sum(blend) !== before) throw new Error(`${models[name].blend} changed during the export. This must never happen.`);
-  if (!a.ok || !existsSync(path.join(raw, "report.json"))) throw new Error(`The export of ${name} failed.`);
+  if (!a.ok || !existsSync(path.join(raw, "report.json"))) throw new Error(`The export of ${name} failed.\n${a.text.trim().split(/\r?\n/).filter((l) => !/^EXPORT|^Fra:|\| (Mem|Bake|Sample)/.test(l)).slice(-12).join("\n")}`);
   const b = run(process.execPath, [path.join(here, "pack.mjs"), raw, glb(name)]);
   console.log(b.text.split(/\r?\n/).filter((l) => /^PACK|rror/.test(l)).join("\n"));
   if (!b.ok) throw new Error(`Packing ${name} failed.`);

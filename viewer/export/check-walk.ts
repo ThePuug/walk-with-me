@@ -46,8 +46,17 @@ export function reachable(bvh: MeshBVH, spawn: Vector3, goals: Vector3[], blocks
   const visit = (v: Vector3): void => { for (const i of open) { const g = goals[i]!; if (Math.hypot(v.x - g.x, -v.z - g.y) < 0.7 && Math.abs(v.y - g.z) < 1 && free(v, g)) open.delete(i); } };
   visit(p.feet);
   seen.set(key(p.feet), p.feet.clone());
-  while (queue.length && open.size && seen.size < limit) {
-    const from = queue.shift()!;
+  // a house with a large garden has tens of thousands of spots: every other step goes on where a goal is nearest, the rest in the order they were found
+  const next = (greedy: boolean): Vector3 => {
+    let best = 0;
+    if (greedy) {
+      let least = Infinity;
+      queue.forEach((v, i) => { for (const g of open) { const q = goals[g]!, d = Math.hypot(v.x - q.x, -v.z - q.y) + 4 * Math.abs(v.y - q.z); if (d < least) { least = d; best = i; } } });
+    }
+    return queue.splice(best, 1)[0]!;
+  };
+  for (let turn = 0; queue.length && open.size && seen.size < limit; turn++) {
+    const from = next(turn % 2 === 0);
     for (let d = 0; d < 8; d++) {
       const a = (d * Math.PI) / 4;
       p.place(from.x, from.y, from.z);

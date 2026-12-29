@@ -155,6 +155,12 @@ export class Doors {
     if (moved) this.hang();
   }
 
+  /** Metres from this point to the nearest leaf, wherever that stands now; no more than `most`. */
+  distance(from: Vector3, most: number): number {
+    for (const d of this.list) if (!d.gone) for (const l of d.leaves) most = Math.min(most, l.reach.distanceToPoint(this.hit.copy(from).applyMatrix4(this.back.copy(l.now).invert())));
+    return most;
+  }
+
   /** What is shut stands in the way; whatever is open or moving lets people pass, except for furniture like a sofa bed once it is unfolded. */
   *solid(): Generator<Block> { for (const d of this.list) for (const l of d.leaves) { if (l.solid) yield l; if (l.farSolid) yield l.far!; } }
 
