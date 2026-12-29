@@ -430,7 +430,9 @@ for i, it in enumerate(solid):
         continue
     goal[i] = max(1, float(f"{goal[i]:.1e}"))          # two digits: the budget is a little different after every change
     h = hashlib.sha256(f"1 {goal[i]:.0f} {bpy.app.version_string}".encode())
-    for q in (it.V, it.T, it.UV, it.MI):
+    sharp = np.empty(len(it.me.edges), bool)
+    it.me.edges.foreach_get("use_edge_sharp", sharp)
+    for q in (it.V, it.T, it.UV, it.MI, sharp):
         h.update(np.ascontiguousarray(q).tobytes())
     kept[i] = os.path.join(THIN, h.hexdigest()[:32] + ".npz")
 work = []
@@ -459,7 +461,8 @@ for i, (it, w) in enumerate(zip(solid, work)):
     if len(T):
         it.V, it.T, it.UV, it.MI = V, T, UV, M
         if i in kept:
-            np.savez(kept[i], V=V, T=T, UV=UV, MI=M)
+            np.savez(kept[i] + ".part.npz", V=V, T=T, UV=UV, MI=M)      # an export that is stopped must not leave half a file
+            os.replace(kept[i] + ".part.npz", kept[i])
     bpy.data.meshes.remove(m2)
 for w in work:
     if w is not None:

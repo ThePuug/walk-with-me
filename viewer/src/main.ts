@@ -126,7 +126,7 @@ function frame(now: number): void {
   if (caught && now - aimed > 90) { aimed = now; dot.classList.toggle("door", doorAt(null) !== null); }
   offerLayout();
   renderer.info.reset();
-  const near = nearFor(player.clearance(camera.position, ROOMY + 0.1));
+  const near = nearFor(world.doors.distance(camera.position, player.clearance(camera.position, ROOMY + 0.1)))      // open doors too: one can stand close to them;
   if (Math.abs(near / camera.near - 1) > 0.03) { camera.near = near; camera.updateProjectionMatrix(); }
   world.mirrors.draw(renderer, scene, camera);
   renderer.render(scene, camera);

@@ -259,6 +259,8 @@ export function flicker(T, { layout = 0, open = false, all = false } = {}) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const args = process.argv.slice(2), j = args.indexOf("--json"), json = j >= 0 ? args.splice(j, 2)[1] : null, all = args.includes("--all"), asked = args.filter((a) => !a.startsWith("--"));
   const { glb, models } = await import("./places.mjs");
+  const wrong = asked.filter((a) => !a.endsWith(".glb") && !(a in models));
+  if (wrong.length) { console.error(`There is no place called ${wrong.join(", ")}.`); process.exit(2); }
   let bad = 0;
   const report = {};
   for (const a of asked.length ? asked : Object.keys(models)) {

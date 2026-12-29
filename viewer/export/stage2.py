@@ -527,7 +527,7 @@ for name, size, lst, planar, home in groups:
         lo_, hi_ = V.min(0)[:2], V.max(0)[:2]
         l2.data.foreach_set("uv", (((V[T.ravel()][:, :2] - lo_) / (hi_ - lo_)) * .998 + .001).astype(np.float32).ravel())
     else:
-        h = hashlib.sha256(f"1 {size} {bpy.app.version_string}".encode())      # laying a house out flat takes minutes: what has not changed comes from raw/flat
+        h = hashlib.sha256(f"{METHOD} {size} {bpy.app.version_string}".encode())      # laying a house out flat takes minutes: what has not changed comes from raw/flat
         for x_ in (V, T):
             h.update(np.ascontiguousarray(np.round(x_, 6)).tobytes())
         flat_ = os.path.join(FLAT, h.hexdigest()[:32] + ".npz")
@@ -560,7 +560,8 @@ for name, size, lst, planar, home in groups:
             u = np.empty(len(T) * 6, np.float32)
             o.data.uv_layers["LM"].data.foreach_get("uv", u)     # l2 is no longer valid after edit mode
             q = u.reshape(-1, 3, 2)
-            np.savez(flat_, u=u, own=OWN[name])
+            np.savez(flat_ + ".part.npz", u=u, own=OWN[name])
+            os.replace(flat_ + ".part.npz", flat_)
         P = V[T]
         ar = np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1).sum() / 2
         au = np.abs(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])).sum() / 2

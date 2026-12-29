@@ -118,20 +118,22 @@ const FINE = 26;                                            // metres the finest
 const spans = root.listNodes().filter((n) => n.getMesh()).map((n) => ({ n, loose: /~far|^collider_/.test(n.getName()), ...getBounds(n) }));
 const extent = (b) => b.max.map((v, i) => v - b.min[i]), middle = (b) => b.max.map((v, i) => (v + b.min[i]) / 2), widest = (b) => Math.max(...extent(b));
 const small = spans.filter((b) => !b.loose && widest(b) < FINE), median = (l) => l.sort((a, b) => a - b)[l.length >> 1];
-const heart = [0, 1, 2].map((i) => median(small.map((b) => middle(b)[i])));
-const house = small.filter((b) => [0, 1, 2].every((i) => b.max[i] < heart[i] + FINE / 2 && b.min[i] > heart[i] - FINE / 2));
+const heart = [0, 1, 2].map((i) => median(small.map((b) => middle(b)[i])) ?? 0);
+const inside = small.filter((b) => [0, 1, 2].every((i) => b.max[i] < heart[i] + FINE / 2 && b.min[i] > heart[i] - FINE / 2));
+const house = inside.length ? inside : spans.length ? [[...spans].sort((a, b) => a.loose - b.loose || widest(a) - widest(b))[0]] : [];      // one large hall and nothing smaller
 const grid = { min: [0, 1, 2].map((i) => Math.min(...house.map((b) => b.min[i]))), max: [0, 1, 2].map((i) => Math.max(...house.map((b) => b.max[i]))) };
 const centre = middle(grid), step = widest(grid) / 65534;      // as gltf-transform rounds: 32767 steps to either side
-const coarser = new Map();
+const coarser = new Map(), moved = new Set();             // two nodes may share one mesh, and its points move only once
 for (const b of spans) if (!house.includes(b)) {
   const k = 2 ** Math.max(0, Math.ceil(Math.log2(Math.max(...extent(b).map((v, i) => v / ((grid.max[i] - grid.min[i]) * 0.98)))))), e = [];
   const t = middle(b).map((v, i) => centre[i] * (1 - k) + step * Math.round((v - centre[i]) / step));
   if (b.n.getTranslation().some((v) => v) || b.n.getScale().some((v) => v !== 1)) throw new Error(`${b.n.getName()}: expected a mesh without a transform`);
-  for (const p of b.n.getMesh().listPrimitives()) {
+  if (!moved.has(b.n.getMesh())) for (const p of b.n.getMesh().listPrimitives()) {
     const a = p.getAttribute("POSITION").clone();
     for (let i = 0; i < a.getCount(); i++) { a.getElement(i, e); a.setElement(i, e.map((v, j) => (v - t[j]) / k)); }
     p.setAttribute("POSITION", a);
   }
+  moved.add(b.n.getMesh());
   b.n.setScale([k, k, k]).setTranslation(t);
   if (!b.loose) coarser.set(k, (coarser.get(k) ?? 0) + 1);
 }
