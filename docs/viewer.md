@@ -102,7 +102,11 @@ npm run dev              http://localhost:5173
 npm test                 walking and collision, and a walk to every viewpoint
 npm run build
 npm run test:browser     phone size, upright and sideways
+npm run verify           models up to date, tests, build, last gate: one line each
+npm run sheet            one picture with every viewpoint that looks different from last time
 ```
+
+`verify` takes places and `--flicker`, `--pictures`, `--browser` for the checks that take longer: `npm run verify -- demo --pictures`. What a check or an export says in full lies in `viewer/raw/log`, single pictures in `viewer/raw/pictures`.
 
 `?model=<place>` opens a place directly. `&at=x,y,z,yaw,pitch` opens a certain spot, in Blender's metres and degrees, `&layout=1` the second layout.
 
