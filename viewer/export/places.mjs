@@ -29,9 +29,9 @@ for (const k of Object.keys(all)) if (home(k) !== dir) viewpoints[k] = read("vie
 export const baked = (k) => path.join(home(k), "baked"), glb = (k) => path.join(baked(k), `${k}.glb`), report = (k) => path.join(baked(k), `${k}.report.json`);
 export const site = { title: "Walk through", moved: {}, ...read("site.json", {}) };
 
-/** Where an input lies: in the folder of the place, or beside it, for what several places share. */
+/** Where an input lies: in the folder of the place, or, if that is a folder of its own, beside it, for what several places share. */
 function find(k, input) {
-  const at = [home(k), path.dirname(home(k))].map((d) => path.join(d, input)).find(existsSync);
+  const at = (home(k) === dir ? [dir] : [home(k), path.dirname(home(k))]).map((d) => path.join(d, input)).find(existsSync);
   if (!at) throw new Error(`"inputs" of ${k} names ${input}, which is not there.`);
   return at;
 }
@@ -39,12 +39,12 @@ function find(k, input) {
 /** Files behind the "inputs" of a place, as [name, path]. As git sees them: what it ignores exists on one computer only and must not count, nor do guides.
  *  Git is asked in the folder of each input, because it does not look from one repo into a submodule. */
 function sources(k, inputs, others = []) {
-  const files = new Map();
-  for (const input of inputs) {
+  const files = new Map(), name = (...p) => path.posix.normalize(p.join("/"));
+  for (const input of inputs.length ? inputs : ["."]) {
     const at = find(k, input), folder = statSync(at).isDirectory(), cwd = folder ? at : path.dirname(at);
     const g = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", folder ? "." : path.basename(at)], { cwd, encoding: "utf8", maxBuffer: 1 << 26 });
     if (g.status !== 0) throw new Error(`The places have to be in a git repo to tell whether baked/ is up to date. ${g.stderr ?? g.error}`);
-    for (const f of g.stdout.split("\0").filter(Boolean)) files.set(folder ? `${input}/${f}` : input, path.join(cwd, f));
+    for (const f of g.stdout.split("\0").filter(Boolean)) files.set(folder ? name(input, f) : name(input), path.join(cwd, f));
   }
   return [...files].filter(([f, at]) => !f.endsWith(".md") && !others.some((o) => f.startsWith(o)) && existsSync(at)).sort(([a], [b]) => (a < b ? -1 : 1));
 }

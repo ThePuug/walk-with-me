@@ -121,15 +121,16 @@ npm run check:live              opens the public page like an Android phone and 
 
 ### From CI
 
-`.github/workflows/publish.yml` builds the page and publishes it with places from private repos. It starts by hand only: `gh workflow run publish.yml -f to=preview -f places=main`, or `to=live`. The models in `baked/` carry their light, so no graphics card is needed.
+`.github/workflows/publish.yml` builds the page and publishes it with places from private repos. It starts by hand only: `gh workflow run publish.yml -f to=preview -f places=main`. That run names the full commit of the places, and `-f to=live -f places=<that commit>` publishes it: what you have seen, not what was pushed since. The models in `baked/` carry their light, so no graphics card is needed.
 
-This repo is public, and so are its logs and artifacts. The workflow therefore fetches the places silently, passes the page on encrypted, and keeps everything it may use in the environment `page`, which only the branch `main` can enter:
+This repo is public, and so are its logs and artifacts. Others may write to the places without being allowed to publish. The workflow therefore fetches the places silently and runs nothing that comes from there, not even their browser tests, passes the page on encrypted, and keeps everything it may use in the environment `page`, which only the branch `main` can enter:
 
 | In the environment | What it is |
 |---|---|
 | `PLACES_KEY` | Private half of a read-only deploy key of `<this repo>-places` |
-| `VILLA_KEY`, `APARTMENT_KEY`, `MANSION_KEY` | The same for its submodules. A new one needs a key here and a line in the workflow |
+| `VILLA_KEY`, `APARTMENT_KEY`, `MANSION_KEY` | The same for its submodules. A new one needs a key here and a line in `places.sh` and `publish.yml` |
 | `PAGE_KEY` | Any long random text: locks the page between the jobs |
 | `WIF_PROVIDER`, `WIF_SERVICE_ACCOUNT` (variables) | The way into Google, see below |
+| `SITE` (variable) | `project/site` in Firebase. If `site.json` names another one, nothing is published |
 
 Give the job access to Firebase with workload identity federation, not with a key: a pool that trusts `https://token.actions.githubusercontent.com`, a provider with a condition on `repository_id` (a name can be taken over, the number cannot) and on `ref`, and a service account that has nothing but the role `roles/firebasehosting.admin`. In the job, `permissions: id-token: write` and `google-github-actions/auth`; the Firebase tools find the credentials by themselves. Only the jobs that publish need that permission.
