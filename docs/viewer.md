@@ -121,7 +121,19 @@ npm run check:live              opens the public page like an Android phone and 
 
 ### From CI
 
-`.github/workflows/publish.yml` builds the page and publishes it with places from private repos. It starts by hand only: `gh workflow run publish.yml -f to=preview -f places=main`. That run names the full commit of the places, and `-f to=live -f places=<that commit>` publishes it: what you have seen, not what was pushed since. The models in `baked/` carry their light, so no graphics card is needed.
+`.github/workflows/publish.yml` builds the page and publishes it with places from private repos.
+
+- **Public page:** a merge into `main` of this repo publishes it, once all tests have passed. The submodule `places/` names the commit of the places it shows. So new places go live with a pull request here that moves the submodule on, and a change in the viewer goes live with its own. Guides alone publish nothing. To go back, revert the merge.
+- **Preview link:** `gh workflow run publish.yml -f places=main`, or another branch or commit of the places. The run names the full commit at its end: set the submodule to that one, so that what you have seen goes live and not what was pushed since.
+
+```
+git -C places fetch && git -C places switch --detach COMMIT
+git add places && git commit -m "Places: ..."      # on a branch, then a pull request
+```
+
+The submodule is private. Without access to it, clone without `--recurse-submodules`; everything here works with the demo.
+
+The models in `baked/` carry their light, so no graphics card is needed.
 
 This repo is public, and so are its logs and artifacts. Others may write to the places without being allowed to publish. The workflow therefore fetches the places silently and runs nothing that comes from there, not even their browser tests, passes the page on encrypted, and keeps everything it may use in the environment `page`, which only the branch `main` can enter:
 

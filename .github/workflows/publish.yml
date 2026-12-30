@@ -1,28 +1,29 @@
-# Publishes a page with places from private repos. Started by hand only: Actions, publish, Run workflow. Neither a push here nor one there publishes anything.
+# Publishes a page with places from private repos.
+# - A merge into main here puts it on the public page, once all tests have passed. Which state of the places: the commit of the submodule places/.
+# - Started by hand (Actions, publish, Run workflow) it shows any branch or commit of the places on the preview link.
+# Nothing that happens in the repos of the places publishes anything: only who may merge here can.
 #
 # This repo and its logs are public, the places are not. So:
 # - Keys and Google access belong to the environment "page", which only the branch main may use. No pull request ever gets them.
 # - .github/places.sh fetches the places without a word in the log, and nothing that comes from there is run. Whoever may write there cannot publish.
 # - The finished page goes from job to job encrypted, because anyone can download artifacts. What tests say about the places is not shown.
-# - All jobs take the commit of the places that was built. "live" wants that commit by its full name: the one the preview showed, not what was pushed since.
+# - All jobs take the commit of the places that was built. The submodule names it: the one the preview showed, not what was pushed since.
 # - Google knows the publishing jobs by their identity (workload identity federation, only this repo, only main). There is no key.
 name: publish
 on:
+  push:
+    branches: [main]
+    paths: [viewer/**, places, .gitmodules, .github/places.sh, .github/workflows/publish.yml]      # guides alone publish nothing
   workflow_dispatch:
     inputs:
-      to:
-        description: The preview link, or the public page once all tests have passed
-        type: choice
-        options: [preview, live]
-        default: preview
       places:
-        description: Branch or commit of the repo with the places. For live the full commit that the preview named
+        description: What the preview link shall show, a branch or commit of the repo with the places
         default: main
 permissions:
   contents: read
 concurrency:
-  group: publish-${{ inputs.to }}
-  cancel-in-progress: ${{ inputs.to == 'preview' }}      # a page that is being published is not interrupted
+  group: publish-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}      # a public page that is being published is not interrupted
 env:
   PLACES: ${{ github.workspace }}/places
   REPO: ${{ github.repository }}-places
@@ -38,23 +39,28 @@ jobs:
       commit: ${{ steps.places.outputs.commit }}
       page: ${{ steps.page.outputs.artifact-id }}
     steps:
-      - name: Is it clear what goes live?
-        if: inputs.to == 'live'
-        working-directory: .
-        run: '[[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "For live give the full commit that the preview run named."; exit 1; }'
-        env:
-          REF: ${{ inputs.places }}
       - &tool
         uses: actions/checkout@v7
         with:
           path: tool
           persist-credentials: false
+      - name: Which state of the places?
+        id: ref
+        working-directory: .
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            REF=$(git -C tool rev-parse --verify HEAD:places)
+          fi
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "That is not the name of a branch or commit."; exit 1; }
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+        env:
+          REF: ${{ inputs.places }}
       - name: Fetch the places
         id: places
         working-directory: .
         run: bash tool/.github/places.sh
         env:
-          REF: ${{ inputs.places }}
+          REF: ${{ steps.ref.outputs.ref }}
           PLACES_KEY: ${{ secrets.PLACES_KEY }}
           VILLA_KEY: ${{ secrets.VILLA_KEY }}
           APARTMENT_KEY: ${{ secrets.APARTMENT_KEY }}
@@ -122,7 +128,7 @@ jobs:
           npm run test:browser -- loads --project "phone upright" > "$RUNNER_TEMP/log" 2>&1 || { echo "Failed. This log is public, so look at it on your own computer: PLACES=... npm run test:browser -- loads"; exit 1; }
 
   preview:
-    if: inputs.to == 'preview'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     needs: build
     environment: page
@@ -160,12 +166,12 @@ jobs:
       - name: Update the preview link      # the link itself does not belong in a public log
         run: |
           node export/deploy.mjs preview --built > "$RUNNER_TEMP/log" 2>&1 || { sed -E 's/--preview-[a-z0-9]+/--preview-.../g' "$RUNNER_TEMP/log"; exit 1; }
-          echo "The preview link shows this page now. After the tests: gh workflow run publish.yml -f to=live -f places=$COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "The preview link shows this page now. To publish it, once the tests have passed: set the submodule places to $COMMIT and merge that into main." | tee -a "$GITHUB_STEP_SUMMARY"
         env:
           COMMIT: ${{ needs.build.outputs.commit }}
 
   live:
-    if: inputs.to == 'live'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     needs: [build, test]
     environment: page
