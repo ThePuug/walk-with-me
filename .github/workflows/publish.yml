@@ -1,0 +1,155 @@
+# Publishes a page with places from private repos. Started by hand only: Actions, publish, Run workflow. Neither a push here nor one there publishes anything.
+#
+# This repo and its logs are public, the places are not. So:
+# - Keys and Google access belong to the environment "page", which only the branch main may use. No pull request ever gets them.
+# - .github/places.sh fetches the places without a word in the log. The finished page goes from job to job encrypted, because anyone can download artifacts.
+# - Google knows the publishing jobs by their identity (workload identity federation, only this repo, only main). There is no key.
+name: publish
+on:
+  workflow_dispatch:
+    inputs:
+      to:
+        description: The preview link, or the public page once all tests have passed
+        type: choice
+        options: [preview, live]
+        default: preview
+      places:
+        description: Branch or full commit of the repo with the places
+        default: main
+permissions:
+  contents: read
+concurrency:
+  group: publish-${{ inputs.to }}
+  cancel-in-progress: ${{ inputs.to == 'preview' }}      # a page that is being published is not interrupted
+env:
+  PLACES: ${{ github.workspace }}/places
+  REPO: ${{ github.repository }}-places
+  REF: ${{ inputs.places }}
+defaults:
+  run:
+    working-directory: tool/viewer
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment: page
+    timeout-minutes: 15
+    steps:
+      - &tool
+        uses: actions/checkout@v7
+        with:
+          path: tool
+          persist-credentials: false
+      - &places
+        name: Fetch the places
+        working-directory: .
+        run: bash tool/.github/places.sh
+        env:
+          PLACES_KEY: ${{ secrets.PLACES_KEY }}
+          VILLA_KEY: ${{ secrets.VILLA_KEY }}
+          APARTMENT_KEY: ${{ secrets.APARTMENT_KEY }}
+          MANSION_KEY: ${{ secrets.MANSION_KEY }}
+      - &node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tool/viewer/package-lock.json
+      - run: npm ci
+      - name: Are the models made from the scripts that are there?
+        run: npm run check:baked
+      - run: npm run build
+      - run: npm run check:dist
+      - name: Lock the finished page
+        run: tar -C dist -c . | openssl enc -aes-256-cbc -pbkdf2 -pass env:PAGE_KEY -out "$RUNNER_TEMP/page"
+        env:
+          PAGE_KEY: ${{ secrets.PAGE_KEY }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: page
+          path: ${{ runner.temp }}/page
+          retention-days: 1
+
+  test:
+    runs-on: ubuntu-latest
+    needs: build
+    environment: page
+    timeout-minutes: 40
+    steps:
+      - *tool
+      - *places
+      - *node
+      - run: npm ci
+      - &take
+        uses: actions/download-artifact@v8
+        with:
+          name: page
+          path: ${{ runner.temp }}
+      - &unlock
+        name: Unlock the finished page
+        run: mkdir dist && openssl enc -d -aes-256-cbc -pbkdf2 -pass env:PAGE_KEY -in "$RUNNER_TEMP/page" | tar -C dist -x
+        env:
+          PAGE_KEY: ${{ secrets.PAGE_KEY }}
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - name: Does every place open?      # walking and tapping is tested where there is a graphics card
+        run: npm run test:browser -- loads --project "phone upright"
+
+  preview:
+    if: inputs.to == 'preview'
+    runs-on: ubuntu-latest
+    needs: build
+    environment: page
+    timeout-minutes: 10
+    permissions: &google
+      contents: read
+      id-token: write
+    steps:
+      - *tool
+      - &site
+        name: Fetch the settings of the page
+        working-directory: .
+        run: bash tool/.github/places.sh
+        env:
+          PLACES_KEY: ${{ secrets.PLACES_KEY }}
+      - *node
+      - &quiet
+        run: npm ci --ignore-scripts      # this job may publish: no package gets to run anything on its own
+      - *take
+      - *unlock
+      - &auth
+        name: Show Google who we are
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.WIF_SERVICE_ACCOUNT }}
+      - name: Update the preview link      # the link itself does not belong in a public log
+        run: |
+          node export/deploy.mjs preview --built > "$RUNNER_TEMP/log" 2>&1 || { sed -E 's/--preview-[a-z0-9]+/--preview-.../g' "$RUNNER_TEMP/log"; exit 1; }
+          echo "The preview link shows this page now."
+
+  live:
+    if: inputs.to == 'live'
+    runs-on: ubuntu-latest
+    needs: [build, test]
+    environment: page
+    timeout-minutes: 10
+    permissions: *google
+    steps:
+      - *tool
+      - *site
+      - *node
+      - *quiet
+      - *take
+      - *unlock
+      - *auth
+      - run: node export/deploy.mjs publish --built
+      - name: Is the public page the one from this run?
+        run: |
+          page="https://$(jq -r '.site // .project' "$PLACES/site.json").web.app"
+          want=$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' dist/index.html | head -1)
+          for i in 1 2 3 4 5 6; do
+            have=$(curl -fsS "$page/" | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1)
+            [ "$have" = "$want" ] && break; sleep 10
+          done
+          echo "published: $have, built: $want"; [ "$have" = "$want" ]
+          for f in $(cd dist && ls assets/*.glb); do curl -fsSI "$page/$f" > /dev/null && echo "$f is there"; done

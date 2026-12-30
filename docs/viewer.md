@@ -121,6 +121,15 @@ npm run check:live              opens the public page like an Android phone and 
 
 ### From CI
 
-A repo with places can build and publish by itself: check out the places and this repo, `npm run check:baked`, `npm run build`, the tests, then `node export/deploy.mjs preview --built` for a branch or `publish --built` for the main branch. No graphics card is needed, because the models in `baked/` carry their light.
+`.github/workflows/publish.yml` builds the page and publishes it with places from private repos. It starts by hand only: `gh workflow run publish.yml -f to=preview -f places=main`, or `to=live`. The models in `baked/` carry their light, so no graphics card is needed.
 
-Give the job access to Firebase with workload identity federation, not with a key: a pool that trusts `https://token.actions.githubusercontent.com`, a provider with a condition on `repository_id` (a name can be taken over, the number cannot), and a service account that has nothing but the role `roles/firebasehosting.admin`. In the job, `permissions: id-token: write` and `google-github-actions/auth`; the Firebase tools find the credentials by themselves. Only the jobs that publish need that permission.
+This repo is public, and so are its logs and artifacts. The workflow therefore fetches the places silently, passes the page on encrypted, and keeps everything it may use in the environment `page`, which only the branch `main` can enter:
+
+| In the environment | What it is |
+|---|---|
+| `PLACES_KEY` | Private half of a read-only deploy key of `<this repo>-places` |
+| `VILLA_KEY`, `APARTMENT_KEY`, `MANSION_KEY` | The same for its submodules. A new one needs a key here and a line in the workflow |
+| `PAGE_KEY` | Any long random text: locks the page between the jobs |
+| `WIF_PROVIDER`, `WIF_SERVICE_ACCOUNT` (variables) | The way into Google, see below |
+
+Give the job access to Firebase with workload identity federation, not with a key: a pool that trusts `https://token.actions.githubusercontent.com`, a provider with a condition on `repository_id` (a name can be taken over, the number cannot) and on `ref`, and a service account that has nothing but the role `roles/firebasehosting.admin`. In the job, `permissions: id-token: write` and `google-github-actions/auth`; the Firebase tools find the credentials by themselves. Only the jobs that publish need that permission.
