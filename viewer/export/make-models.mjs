@@ -6,18 +6,18 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { baked, dir, fingerprint, glb, models } from "./places.mjs";
+import { baked, fingerprint, glb, home, missing, models, report } from "./places.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), viewer = path.dirname(here);
 const args = process.argv.slice(2), i = args.indexOf("--samples"), asked = i >= 0 ? args[i + 1] : null;
 const names = args.filter((a, k) => a in models && (i < 0 || k !== i + 1));
+for (const a of args) if (missing.includes(a)) throw new Error(`${a} is not here. If its folder is a submodule: git submodule update --init ${a}`);
 const usual = "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe";
 const blender = process.env.BLENDER ?? (existsSync(usual) ? usual : "blender");
 const sum = (f) => createHash("sha256").update(readFileSync(f)).digest("hex");
-mkdirSync(baked, { recursive: true });
 
 for (const name of names.length ? names : Object.keys(models)) {
-  const samples = asked ?? String(models[name].samples ?? 256);
+  const dir = home(name), samples = asked ?? String(models[name].samples ?? 256);
   const blend = path.join(dir, models[name].blend), raw = path.join(viewer, "raw", name);
   const run = (cmd, a) => { const r = spawnSync(cmd, a, { cwd: dir, encoding: "utf8", maxBuffer: 1 << 28 }); return { ok: r.status === 0, text: `${r.stdout ?? ""}${r.stderr ?? ""}${r.error ?? ""}` }; };
   if (args.includes("--build")) for (const step of models[name].build ?? []) {
@@ -27,6 +27,7 @@ for (const name of names.length ? names : Object.keys(models)) {
   }
   if (!existsSync(blend)) throw new Error(`${blend} is missing. Add --build to make it.`);
   const before = sum(blend), print = fingerprint(name);
+  mkdirSync(baked(name), { recursive: true });
   rmSync(raw, { recursive: true, force: true });
   mkdirSync(raw, { recursive: true });
   console.log(`== ${name}: Blender, ${samples} light samples`);
@@ -37,6 +38,5 @@ for (const name of names.length ? names : Object.keys(models)) {
   const b = run(process.execPath, [path.join(here, "pack.mjs"), raw, glb(name)]);
   console.log(b.text.split(/\r?\n/).filter((l) => /^PACK|rror/.test(l)).join("\n"));
   if (!b.ok) throw new Error(`Packing ${name} failed.`);
-  const report = path.join(baked, `${name}.report.json`);
-  writeFileSync(report, `${JSON.stringify({ ...JSON.parse(readFileSync(report, "utf8")), samples: Number(samples), made_from: print }, null, 1)}\n`);
+  writeFileSync(report(name), `${JSON.stringify({ ...JSON.parse(readFileSync(report(name), "utf8")), samples: Number(samples), made_from: print }, null, 1)}\n`);
 }
