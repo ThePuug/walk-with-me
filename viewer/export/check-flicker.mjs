@@ -275,8 +275,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     report[path.basename(file)] = once;
     bad += once.length;
     console.log(`${a}: ${T.M.length} triangles, ${once.length ? `${once.length} places flicker, ${once.reduce((s, f) => s + f.area, 0).toFixed(2)} m2` : "nothing flickers"}`);
-    for (const f of once.slice(0, 60)) console.log(`  ${(f.area * 1e4).toFixed(0).padStart(7)} cm2  ${(f.gap * 1000).toFixed(2)} mm apart, needs ${(f.needs * 1000).toFixed(2)} (seen from ${f.from.toFixed(1)} m)  at ${f.at.join(", ")}  ${f.materials.join(" | ")}${f.doors.length ? `  [${f.doors.join(", ")}${f.open ? ", open" : ""}]` : ""}`);
-    if (once.length > 60) console.log(`  ... and ${once.length - 60} more`);
+    const most = process.env.EVERY_SPOT ? once.length : 60;
+    for (const f of once.slice(0, most)) console.log(`  ${(f.area * 1e4).toFixed(0).padStart(7)} cm2  ${(f.gap * 1000).toFixed(2)} mm apart, needs ${(f.needs * 1000).toFixed(2)} (seen from ${f.from.toFixed(1)} m)  at ${f.at.join(", ")}  ${f.materials.join(" | ")}${f.doors.length ? `  [${f.doors.join(", ")}${f.open ? ", open" : ""}]` : ""}`);
+    if (once.length > most) console.log(`  ... and ${once.length - most} more`);
   }
   if (json) writeFileSync(json, JSON.stringify(report, null, 1));
   if (bad) process.exitCode = 1;

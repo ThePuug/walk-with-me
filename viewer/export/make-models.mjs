@@ -1,12 +1,14 @@
 // Exports and packs places: node export/make-models.mjs [place ...] [--build] [--samples 256]
 // --build makes the .blend first, with the steps under "build" in models.json. Without --samples, "samples" there counts, or 256.
 // Blender is looked for in BLENDER, then in the usual Windows folder, then in the PATH. The .blend files are only read.
+// Prints what came out. Every step with its time lies in raw/log/export-PLACE.txt and pack-PLACE.txt.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { baked, fingerprint, glb, home, missing, models, report } from "./places.mjs";
+import { keep } from "./say.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), viewer = path.dirname(here);
 const args = process.argv.slice(2), i = args.indexOf("--samples"), asked = i >= 0 ? args[i + 1] : null;
@@ -32,11 +34,14 @@ for (const name of names.length ? names : Object.keys(models)) {
   mkdirSync(raw, { recursive: true });
   console.log(`== ${name}: Blender, ${samples} light samples`);
   const a = run(blender, ["--background", blend, "--python-exit-code", "1", "--python", path.join(here, "export_glb.py"), "--", name, raw, "--places", dir, "--samples", samples]);
-  console.log(a.text.split(/\r?\n/).filter((l) => /^EXPORT|Error|Traceback|line \d+|may not be published/.test(l)).join("\n"));
+  console.log(`   every step: ${keep(`export-${name}`, a.text)}`);
+  const said = a.text.split(/\r?\n/).filter((l) => /^EXPORT +[\d.]+s (light|doors|thinned)|Error|Traceback|line \d+|may not be published/.test(l)).map((l) => (l.length > 220 ? `${l.slice(0, 217)}...` : l));
+  console.log(said.slice(0, 20).join("\n"));
   if (sum(blend) !== before) throw new Error(`${models[name].blend} changed during the export. This must never happen.`);
   if (!a.ok || !existsSync(path.join(raw, "report.json"))) throw new Error(`The export of ${name} failed.\n${a.text.trim().split(/\r?\n/).filter((l) => !/^EXPORT|^Fra:|\| (Mem|Bake|Sample)/.test(l)).slice(-12).join("\n")}`);
   const b = run(process.execPath, [path.join(here, "pack.mjs"), raw, glb(name)]);
-  console.log(b.text.split(/\r?\n/).filter((l) => /^PACK|rror/.test(l)).join("\n"));
+  keep(`pack-${name}`, b.text);
+  console.log(b.text.split(/\r?\n/).filter((l) => (b.ok ? /^PACK \S+\.glb/ : /^PACK|rror/).test(l)).slice(-12).join("\n"));
   if (!b.ok) throw new Error(`Packing ${name} failed.`);
   writeFileSync(report(name), `${JSON.stringify({ ...JSON.parse(readFileSync(report(name), "utf8")), samples: Number(samples), made_from: print }, null, 1)}\n`);
 }

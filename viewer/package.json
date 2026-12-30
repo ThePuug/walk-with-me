@@ -14,6 +14,8 @@
     "test": "vitest run",
     "test:browser": "playwright test",
     "models": "node export/make-models.mjs",
+    "verify": "node export/verify.mjs",
+    "sheet": "node export/sheet.mjs",
     "check:baked": "node export/check-baked.mjs",
     "check:flicker": "node --max-old-space-size=12000 export/check-flicker.mjs",
     "check:dist": "node export/check-dist.mjs",
