@@ -6,7 +6,7 @@
 
 | File | What is in it |
 |---|---|
-| `models.json` | One block for each place, see below |
+| `models.json` | One block for each place, see below. Or the name of a folder in here, `"my-house": "my-house"`, that has a `models.json`, `viewpoints.json`, `baked/` and, if needed, `export_hook.py` of its own: for places in repos of their own (submodules). If such a folder is empty the place is left out; only `check:baked` fails |
 | `viewpoints.json` | For each place what “Go to…” offers, in groups. `at` is the floor below your feet in Blender's metres, `yaw` the direction (0 looks along +Y, positive turns left), `pitch` up or down in degrees, `layout` if a view belongs to one layout |
 | `site.json` | Optional. `title` of the page; `project` (Firebase) and `site`, if it is not the main hosting site of that project; `url`, the public address; `moved`: old names of places and the address they have now |
 | `export_hook.py` | Optional. Runs in the export before the materials are read, and may replace `redraw(o, me)`: for places with pictures or shapes that may not be published and need a stand-in |
