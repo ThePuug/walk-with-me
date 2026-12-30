@@ -124,18 +124,18 @@ npm run check:live              opens the public page like an Android phone and 
 `.github/workflows/publish.yml` builds the page and publishes it with places from private repos.
 
 - **Public page:** a merge into `main` of this repo publishes it, once all tests have passed. The submodule `places/` names the commit of the places it shows. So new places go live with a pull request here that moves the submodule on, and a change in the viewer goes live with its own. Guides alone publish nothing. To go back, revert the merge.
-- **Preview link:** `gh workflow run publish.yml -f places=main`, or another branch or commit of the places. The run names the full commit at its end: set the submodule to that one, so that what you have seen goes live and not what was pushed since.
+- **Preview link:** a push to any other branch here updates it, with the viewer of that branch and the places its submodule names. There is one link: the last push counts. To see places that no branch here names yet: `gh workflow run publish.yml -f places=BRANCH`.
 
 ```
 git -C places fetch && git -C places switch --detach COMMIT
-git add places && git commit -m "Places: ..."      # on a branch, then a pull request
+git add places && git commit -m "Places: ..."      # on a branch: the push shows it on the preview link, the merge puts it live
 ```
 
 The submodule is private. Without access to it, clone without `--recurse-submodules`; everything here works with the demo.
 
 The models in `baked/` carry their light, so no graphics card is needed.
 
-This repo is public, and so are its logs and artifacts. Others may write to the places without being allowed to publish. The workflow therefore fetches the places silently and runs nothing that comes from there, not even their browser tests, passes the page on encrypted, and keeps everything it may use in the environment `page`, which only the branch `main` can enter:
+This repo is public, and so are its logs and artifacts. Others may write to the places without being allowed to publish. The workflow therefore fetches the places silently and runs nothing that comes from there, not even their browser tests, passes the page on encrypted, and keeps everything it may use in the environment `page`, which only branches of this repo can enter, not pull requests from forks. Whoever may push here can publish, so give that right with care:
 
 | In the environment | What it is |
 |---|---|
@@ -145,4 +145,4 @@ This repo is public, and so are its logs and artifacts. Others may write to the 
 | `WIF_PROVIDER`, `WIF_SERVICE_ACCOUNT` (variables) | The way into Google, see below |
 | `SITE` (variable) | `project/site` in Firebase. If `site.json` names another one, nothing is published |
 
-Give the job access to Firebase with workload identity federation, not with a key: a pool that trusts `https://token.actions.githubusercontent.com`, a provider with a condition on `repository_id` (a name can be taken over, the number cannot) and on `ref`, and a service account that has nothing but the role `roles/firebasehosting.admin`. In the job, `permissions: id-token: write` and `google-github-actions/auth`; the Firebase tools find the credentials by themselves. Only the jobs that publish need that permission.
+Give the job access to Firebase with workload identity federation, not with a key: a pool that trusts `https://token.actions.githubusercontent.com`, a provider with a condition on `repository_id` (a name can be taken over, the number cannot), on `environment` and on `ref` (`assertion.ref.startsWith('refs/heads/')`), and a service account that has nothing but the role `roles/firebasehosting.admin`. In the job, `permissions: id-token: write` and `google-github-actions/auth`; the Firebase tools find the credentials by themselves. Only the jobs that publish need that permission.

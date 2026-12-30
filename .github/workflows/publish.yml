@@ -1,18 +1,19 @@
 # Publishes a page with places from private repos.
 # - A merge into main here puts it on the public page, once all tests have passed. Which state of the places: the commit of the submodule places/.
+# - A push to any other branch here puts it on the preview link: the viewer of that branch with the places its submodule names. There is one link, the last push counts.
 # - Started by hand (Actions, publish, Run workflow) it shows any branch or commit of the places on the preview link.
-# Nothing that happens in the repos of the places publishes anything: only who may merge here can.
+# Nothing that happens in the repos of the places publishes anything. Who may push to this repo can, so give that right to nobody who must not.
 #
 # This repo and its logs are public, the places are not. So:
-# - Keys and Google access belong to the environment "page", which only the branch main may use. No pull request ever gets them.
+# - Keys and Google access belong to the environment "page", which only branches of this repo may use. Pull requests from forks never get them.
 # - .github/places.sh fetches the places without a word in the log, and nothing that comes from there is run. Whoever may write there cannot publish.
 # - The finished page goes from job to job encrypted, because anyone can download artifacts. What tests say about the places is not shown.
 # - All jobs take the commit of the places that was built. The submodule names it: the one the preview showed, not what was pushed since.
-# - Google knows the publishing jobs by their identity (workload identity federation, only this repo, only main). There is no key.
+# - Google knows the publishing jobs by their identity (workload identity federation, only branches of this repo). There is no key.
 name: publish
 on:
   push:
-    branches: [main]
+    branches: ['**']
     paths: [viewer/**, places, .gitmodules, .github/places.sh, .github/workflows/publish.yml]      # guides alone publish nothing
   workflow_dispatch:
     inputs:
@@ -22,8 +23,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: publish-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}      # a public page that is being published is not interrupted
+  group: publish-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'live' || 'preview' }}
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}      # a public page that is being published is not interrupted
 env:
   PLACES: ${{ github.workspace }}/places
   REPO: ${{ github.repository }}-places
@@ -128,7 +129,7 @@ jobs:
           npm run test:browser -- loads --project "phone upright" > "$RUNNER_TEMP/log" 2>&1 || { echo "Failed. This log is public, so look at it on your own computer: PLACES=... npm run test:browser -- loads"; exit 1; }
 
   preview:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: build
     environment: page
@@ -166,12 +167,16 @@ jobs:
       - name: Update the preview link      # the link itself does not belong in a public log
         run: |
           node export/deploy.mjs preview --built > "$RUNNER_TEMP/log" 2>&1 || { sed -E 's/--preview-[a-z0-9]+/--preview-.../g' "$RUNNER_TEMP/log"; exit 1; }
-          echo "The preview link shows this page now. To publish it, once the tests have passed: set the submodule places to $COMMIT and merge that into main." | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$GITHUB_EVENT_NAME" in
+            push) how="merge this branch into main" ;;
+            *) how="set the submodule places to $COMMIT and merge that into main" ;;
+          esac
+          echo "The preview link shows this page now. To publish it, once the tests have passed: $how." | tee -a "$GITHUB_STEP_SUMMARY"
         env:
           COMMIT: ${{ needs.build.outputs.commit }}
 
   live:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     needs: [build, test]
     environment: page
