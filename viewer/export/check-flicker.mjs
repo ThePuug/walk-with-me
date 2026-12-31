@@ -35,7 +35,7 @@ export async function triangles(file) {
   await MeshoptDecoder.ready;
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ "meshopt.decoder": MeshoptDecoder });
   const root = (await io.readBinary(new Uint8Array(readFileSync(file)))).getRoot();
-  const extras = root.getDefaultScene()?.getExtras() ?? {}, P = [], M = [], L = [], N = [], names = [], C = [], U = [], q = [];
+  const extras = root.getDefaultScene()?.getExtras() ?? {}, P = [], M = [], L = [], N = [], names = [], C = [], U = [], W = [], q = [];
   const mats = root.listMaterials(), v = new Vector3(), m = new Matrix4(), e = [];
   let spawn = [0, 0, 0];
   for (const n of root.listNodes()) {
@@ -55,13 +55,13 @@ export async function triangles(file) {
         N.push(id);
         L.push(leaf ? leaf.getScalar(t[0]) : -1);
         if (uv) {                                             // where the light map would be at the origin of the plane: the same for all triangles of one surface
-          const [a, b, c] = t.map((k) => [pos[3 * k], pos[3 * k + 1], pos[3 * k + 2], ...uv.getElement(k, q).slice(0, 2)]); U.push(...origin(a, b, c));
-        } else U.push(0, 0);
+          const [a, b, c] = t.map((k) => [pos[3 * k], pos[3 * k + 1], pos[3 * k + 2], ...uv.getElement(k, q).slice(0, 2)]); U.push(...origin(a, b, c)); W.push(a[3], a[4], b[3], b[4], c[3], c[4]);
+        } else { U.push(0, 0); W.push(0, 0, 0, 0, 0, 0); }
         if (col) { let s = 0; for (const k of t) { col.getElement(k, e); s += (e[0] + e[1] + e[2]) / 9; } C.push(s); } else C.push(-1);
       }
     }
   }
-  return { P: Float64Array.from(P), M, L, N, C, U, names, mats: mats.map((x) => x.getName()), clear: mats.map((x) => x.getAlphaMode() === "BLEND" || /glass|water/i.test(x.getName())), doors: extras.doors ?? [], layouts: extras.light2 ? 2 : 1, spawn };
+  return { P: Float64Array.from(P), M, L, N, C, U, W: Float32Array.from(W), names, mats: mats.map((x) => x.getName()), clear: mats.map((x) => x.getAlphaMode() === "BLEND" || /glass|water/i.test(x.getName())), doors: extras.doors ?? [], layouts: extras.light2 ? 2 : 1, spawn };
 }
 
 /** Corners with every door leaf where it is at `t` (0 shut, 1 open). A leaf is stored around its hinge; keys hold its place and turn, y up, at even steps of the way. */
@@ -103,7 +103,13 @@ function shared(a, b) {
     A += w; cx += w * (P[0][0] + P[j][0] + P[j + 1][0]) / 3; cy += w * (P[0][1] + P[j][1] + P[j + 1][1]) / 3;
   }
   const us = P.map((p) => p[0]), vs = P.map((p) => p[1]);
-  return Math.abs(A) < 1e-12 ? null : { area: Math.abs(A) / 2, u: cx / A, v: cy / A, thin: Math.min(Math.max(...us) - Math.min(...us), Math.max(...vs) - Math.min(...vs)) };
+  return Math.abs(A) < 1e-12 ? null : { P, area: Math.abs(A) / 2, u: cx / A, v: cy / A, thin: Math.min(Math.max(...us) - Math.min(...us), Math.max(...vs) - Math.min(...vs)) };
+}
+
+/** Where the light map of a triangle is read at a point of it. t: its corners as [u, v] * 3, w: their places in the map. */
+function lit(t, w, [x, y]) {
+  const n = (t[2] - t[0]) * (t[5] - t[1]) - (t[3] - t[1]) * (t[4] - t[0]), b = ((x - t[0]) * (t[5] - t[1]) - (y - t[1]) * (t[4] - t[0])) / n, c = ((t[2] - t[0]) * (y - t[1]) - (t[3] - t[1]) * (x - t[0])) / n;
+  return [w[0] + b * (w[2] - w[0]) + c * (w[4] - w[0]), w[1] + b * (w[3] - w[1]) + c * (w[5] - w[1])];
 }
 
 /** Eyes of a visitor: every place within reach of the start, 70 cm apart, doors out of the way. */
@@ -222,6 +228,12 @@ export function flicker(T, { layout = 0, open = false, all = false } = {}) {
     if (!s) return;
     const area = s.area / c;
     if (area < SMALLEST || s.thin < 0.0015) return;
+    // the origin of the plane may be far away, and rounding grows on the way there. What counts is the light on what the two share: ground that lies
+    // in both of two pieces, so that no crack shows between them, looks the same whichever is in front
+    if (!all && T.W && T.M[i] === T.M[j] && T.C[i] < 0 && T.C[j] < 0) {
+      const wi = T.W.subarray(6 * i, 6 * i + 6), wj = T.W.subarray(6 * j, 6 * j + 6);
+      if (wi.some(Boolean) && wj.some(Boolean) && s.P.every((c) => { const f = lit(A.t, wi, c), g = lit(B.t, wj, c); return Math.abs(f[0] - g[0]) + Math.abs(f[1] - g[1]) < 1e-3; })) return;
+    }
     const za = z(i, s.u, s.v), zb = z(j, s.u, s.v);
     if (dot < 0 && (zb - za) * Math.sign(nor[3 * i + ax]) > 5e-5) return;      // they look at each other across a gap that nobody can see into. In one plane it may be a sheet without thickness: seen or not decides
     const gap = Math.abs(za - zb) * c, large = Math.min(FARTHEST, (Math.sqrt(area) * PIXELS) / 2);

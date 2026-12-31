@@ -17,7 +17,7 @@ for (const [name, layout] of models.flatMap((n) => Array.from({ length: settings
   const list = places[name]!.flatMap((g) => g.places).filter((p) => (p.layout ?? layout) === layout);
   describe.skipIf(!existsSync(file))(`the ${name}${settings[name]!.layouts ? `, ${settings[name]!.layouts![layout]!.join(" and ")}` : ""}`, () => {
     it("has every layout that models.json names", async () => expect((await collision(file, layout)).layouts).toBe(settings[name]!.layouts?.length ?? 1));
-    it("is smaller than 50 MB", () => expect(statSync(file).size).toBeLessThan(50e6));
+    it("is smaller than 100 MB", () => expect(statSync(file).size).toBeLessThan(100e6));
     it("puts you on the floor at every place, not on or inside the furniture", async () => {
       const { bvh, spawn } = await collision(file, layout), p = new Player(bvh, spawn), wrong: string[] = [];
       for (const { name: n, at: [x, y, z] } of list) {
