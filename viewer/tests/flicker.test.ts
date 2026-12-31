@@ -37,6 +37,16 @@ describe("flicker", () => {
     wall.forEach((_, i) => { T.M.push(0); T.L.push(-1); T.N.push(0); T.C.push(i < 2 ? 0.2 : 0.8); T.U.push(0, 0); });
     expect(found(T).reduce((s, q) => s + q.area, 0)).toBeGreaterThan(3);
   });
+  it("lets ground lie in two pieces if both show the same light, and only then", () => {
+    const two = (light: number) => {                          // U: far from the origin rounding has moved the light map; W: where it is read on the piece itself
+      const T = room([{ x: [1, 2], y: [1, 3], z: 0, material: "floor" }]) as unknown as { U: number[]; W: Float32Array; P: Float64Array };
+      T.U = [0, 0, 0, 0, 0.01, 0, 0.01, 0];
+      T.W = Float32Array.from({ length: 24 }, (_, k) => { const t = Math.floor(k / 6), c = Math.floor((k % 6) / 2); return 0.5 + T.P[9 * t + 3 * c + (k % 2)]! / 20 + (t > 1 ? light : 0); });
+      return found(T).length;
+    };
+    expect(two(0.0001)).toBe(0);
+    expect(two(0.05)).toBeGreaterThan(0);
+  });
   it("reckons with the same depth as the page", () => { for (const d of [0, 0.22, 0.45, 0.8, 1.2, 5]) expect(tested(d)).toBeCloseTo(nearFor(d), 9); });
   it("never begins the picture behind a wall, not even in its corners", () => {      // 62 degrees upright, 21:9
     const corner = Math.hypot(1, Math.tan(31 * Math.PI / 180), Math.tan(31 * Math.PI / 180) * 21 / 9);
