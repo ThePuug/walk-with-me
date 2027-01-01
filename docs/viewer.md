@@ -65,6 +65,7 @@ Two faces in the same place, or nearly, change places from one picture to the ne
 | `nocollide`, `solid` | Words in names: can be walked through, or not |
 | `guards` | Boxes that nobody can enter although nothing is seen there, `[x0, y0, x1, y1, z0, z1]`: a fence round the land, a railing that is not drawn |
 | `spawn` | Start point and direction |
+| `lamps` | Lamps that can be switched, see Lamps and switches |
 | `doors_at_least` | For the tests |
 
 ## Names the export understands
@@ -87,9 +88,25 @@ Anything that a property called `open` (0 shut, 1 open) moves can be opened with
 
 ## Light
 
-Decide whether a place is shown by day or in the evening, and stick to it: a lamp that is on in one sunny room and off in the next looks like a mistake. By day, the sky alone leaves rooms far darker than the eye would see them. An area lamp as large as the window, just inside it and hidden from the camera, evens that out.
+Decide whether a place is shown by day or in the evening, and stick to it: a lamp that is on in one sunny room and off in the next looks like a mistake. Or let the visitor decide, see Lamps and switches. By day, the sky alone leaves rooms far darker than the eye would see them. An area lamp as large as the window, just inside it and hidden from the camera, evens that out.
 
 Whatever glows and is at least eight times as long as wide gets a halo (`src/glow.ts`).
+
+## Lamps and switches
+
+With `lamps` in `models.json` a place gets a button for day and evening, and its light switches and lamps work with a tap or the key E. In the `.blend`:
+
+- `lamp` = name of a group, as a property of light objects and of what glows when they are on. `hide_render` of these lights does not matter.
+- `switch` = the groups a switch works, from left to right, `"Table|Island"`, as a property of its plate, with `along` = the direction from left to right in the axes of the plate. An empty name is a place that works no lamp.
+
+| Key of `lamps` | Meaning |
+|---|---|
+| `glow` | Material and how brightly it shines when its lamp is on: `4`, or with a colour `[6, 1, 0.75, 0.16]`. It counts only on things with the property `lamp`, and lets light through while the lamps are calculated, unless it stands in `solid_glow` as well |
+| `day` | Groups that are on by day: rooms without a window |
+| `always`, `evening_off`, `follow` | Cannot be switched, such as a fire; off when the evening begins; goes on and off with another group |
+| `samples` | Rays for each point, 256 if not given and never more than `samples` of the place |
+
+Light adds up, so the daylight is calculated without these lamps and every group by itself (`export/lamps.py`). Evening is the daylight, dimmed and bluer: no second sky is calculated. Walls and floors get the groups as grey blocks, which `src/lampmaps.ts` adds up into one light map whenever something is switched, so a lamp costs nothing while you walk. Small things carry the eight groups that light them most. The villa with 31 groups grew by half in size. `&evening=1` and `&lamps=Table,Stairs` in the address show a certain state. Lamps and two layouts in one place were not tried.
 
 ## Mirrors
 

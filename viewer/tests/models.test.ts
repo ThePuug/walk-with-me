@@ -3,6 +3,7 @@ import { Ray, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { collision, reachable } from "../export/check-walk";
 import { Doors } from "../src/doors";
+import { Lamps } from "../src/lamps";
 import { Player } from "../src/player";
 import { glb, models as settings, viewpoints as places } from "../export/places.mjs";
 
@@ -64,6 +65,17 @@ for (const [name, layout] of models.flatMap((n) => Array.from({ length: settings
         for (const w of x.leaves.filter((q) => q.way)) { const e = [0, 1, 2].map((k) => w.box[k + 3]! - w.box[k]!).sort((p, q) => q - p); if (e[0]! < 0.95 || e[1]! < 0.35) hidden.push(`${x.name}: its leaf measures only ${e.map((v) => v.toFixed(2)).join(" x ")}`); }
       }
       expect(hidden).toEqual([]);
+    });
+    it("has light switches that can be aimed at, each of them at its own lamps", async () => {
+      const { bvh, lamps } = await collision(file, layout);
+      if (!settings[name]!.lamps) { expect(lamps).toBeUndefined(); return; }
+      const l = new Lamps(lamps!), missed: string[] = [];
+      expect(new Set(l.targets.filter((t) => t.info.switch).map((t) => t.info.switch)).size).toBeGreaterThan(0);
+      for (const t of l.targets.filter((x) => x.info.switch)) {
+        const from = [0.5, 1, 1.6].map((r) => t.middle.clone().addScaledVector(t.front, -r).add(new Vector3(0, 0.1 * r, 0))).concat([0.5, 1, 1.6].map((r) => t.middle.clone().addScaledVector(t.front, r).add(new Vector3(0, 0.1 * r, 0))));
+        if (!from.some((p) => l.aim(new Ray(p, t.middle.clone().sub(p).normalize()), bvh)?.lamp === t.info.lamp)) missed.push(`${t.info.switch}: ${lamps!.names[t.info.lamp]}`);
+      }
+      expect(missed).toEqual([]);
     });
   });
 }

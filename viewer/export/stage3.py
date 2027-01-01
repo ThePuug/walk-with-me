@@ -1,4 +1,6 @@
 # Last part of export_glb.py: builds the web meshes, the collision shape and the start point, and writes the files.
+if LIT:
+    exec(compile(open(os.path.join(HERE, "lamps.py"), encoding="utf-8").read(), os.path.join(HERE, "lamps.py"), "exec"))
 for o in list(S.collection.objects):
     if o.name.startswith(("LM_", "VC", "PLANTS", "DOORS")):
         S.collection.objects.unlink(o)
@@ -22,8 +24,8 @@ _ends = [(i.V.min(0), i.V.max(0)) for i in solid if i.name != CFG["ground"] and 
 CORE = np.array([np.min([a for a, _ in _ends], 0) - 1, np.max([b for _, b in _ends], 0) + 1])
 
 
-def put(name, V, T, uv0, mats_, MI, color=None, uv1=None, leaf=None, whole=False):
-    """One exported mesh. color is stored as given (0..1, already packed). Large ones are cut up, so the phone can skip what is out of view."""
+def put(name, V, T, uv0, mats_, MI, color=None, uv1=None, leaf=None, whole=False, more=None):
+    """One exported mesh. more: three numbers per point under other names, for the lamps. color is stored as given (0..1, already packed). Large ones are cut up, so the phone can skip what is out of view."""
     MI = np.asarray(MI)
     # what lies far out is stored on a coarser grid (pack.mjs), so it must not share a mesh with what one can touch
     out = ((V[T] < CORE[0]) | (V[T] > CORE[1])).any((1, 2)) if leaf is None and not whole and not name.startswith("collider_") else np.zeros(len(T), bool)
@@ -32,7 +34,7 @@ def put(name, V, T, uv0, mats_, MI, color=None, uv1=None, leaf=None, whole=False
         here[T[~out].ravel()] = True
         for n_, q_ in ((name, ~out | here[T].any(1)), (name + "~far", out)):
             if q_.any():
-                put(n_, V, T[q_], uv0[q_], mats_, MI[q_], color, None if uv1 is None else uv1[q_], whole=True)
+                put(n_, V, T[q_], uv0[q_], mats_, MI[q_], color, None if uv1 is None else uv1[q_], whole=True, more=more)
         return None
     if len(T) > 9000 and not name.startswith("collider_") and leaf is None:
         c = V[T].mean(1)
@@ -44,7 +46,7 @@ def put(name, V, T, uv0, mats_, MI, color=None, uv1=None, leaf=None, whole=False
         k = m <= np.median(m) if m.min() < np.median(m) < m.max() else k
         if 0 < k.sum() < len(k):
             for n_, q_ in (("a", k), ("b", ~k)):
-                put(name + "." + n_, V, T[q_], uv0[q_], mats_, MI[q_], color, None if uv1 is None else uv1[q_], whole=True)
+                put(name + "." + n_, V, T[q_], uv0[q_], mats_, MI[q_], color, None if uv1 is None else uv1[q_], whole=True, more=more)
             return None
     used_v, inv = np.unique(T.ravel(), return_inverse=True)
     o = solid_mesh(name, V[used_v], inv.reshape(-1, 3), uv0, MI, mats_)
@@ -56,6 +58,8 @@ def put(name, V, T, uv0, mats_, MI, color=None, uv1=None, leaf=None, whole=False
         c.data.foreach_set("color", np.column_stack([color[used_v], np.ones(len(used_v))]).astype(np.float32).ravel())
         o.data.color_attributes.active_color = c
         o.data.color_attributes.render_color_index = 0
+    for k_, v_ in (more or {}).items():
+        o.data.attributes.new(k_, "FLOAT_VECTOR", "POINT").data.foreach_set("vector", np.asarray(v_, np.float32)[used_v].ravel())
     if leaf is not None:                           # which leaf each point belongs to
         o.data.attributes.new("_LEAF", "FLOAT", "POINT").data.foreach_set("value", np.asarray(leaf, np.float32)[used_v])
     S.collection.objects.unlink(o)
@@ -173,6 +177,8 @@ for name, size, o, im, names in LMO:
     me.uv_layers["LM"].data.foreach_get("uv", u1)
     u0, u1 = u0.reshape(-1, 3, 2), u1.reshape(-1, 3, 2)
     u1 = borrow(v, t, u1, LIGHT[name], OWN.get(name))
+    night = LAMP_MAPS.get(name) if LIT else None
+    lamps = dict(lamp_map=night["number"]) if night else {}
     for gloss in (False, True):
         plain = [i for i, x in enumerate(names) if x not in TILES and (by[x].kind == "gloss") == gloss]
         q = np.isin(mi, plain)
@@ -183,51 +189,74 @@ for name, size, o, im, names in LMO:
             for i in plain:
                 col[mi == i] = by[names[i]].color
             tv = v[t[q]].reshape(-1, 3)
-            m = web_material(f"{name}{' gloss' if gloss else ''}", kind="gloss" if gloss else "matt", light=f"light_{name}.png", range=LMAX[name], coarse=name in COARSE, plain=name in ONE, vertex="colour", others=twice)
+            m = web_material(f"{name}{' gloss' if gloss else ''}", kind="gloss" if gloss else "matt", light=f"light_{name}.png", range=LMAX[name], coarse=name in COARSE, plain=name in ONE, vertex="colour", others=twice, **lamps)
             put(f"{name} plain{' gloss' if gloss else ''}", tv, np.arange(len(tv)).reshape(-1, 3), np.zeros((q.sum(), 3, 2)), [m], np.zeros(q.sum()), np.repeat(np.sqrt(np.clip(col[q], 0, 1)), 3, 0), u1[q])
     for i, x in enumerate(names):
         q = mi == i
         if x in TILES and q.any():
             twice = [dict(light=f"light_{name}@{k}.png", range=LMAX[f"{name}@{k}"]) for k in WAYS if k] if name in TWICE else []
-            m = web_material(f"{name} | {x}", kind=by[x].kind, light=f"light_{name}.png", range=LMAX[name], coarse=name in COARSE, plain=name in ONE, map=tileof(x), wrap=TILES[x]["wrap"], others=twice)
+            m = web_material(f"{name} | {x}", kind=by[x].kind, light=f"light_{name}.png", range=LMAX[name], coarse=name in COARSE, plain=name in ONE, map=tileof(x), wrap=TILES[x]["wrap"], others=twice, **lamps)
             put(f"{name} | {x}", v, t[q], u0[q], [m], np.zeros(q.sum()), None, u1[q])
 
+if LIT:                                            # the pictures of the lamps hang on a speck of their own, which the viewer never draws
+    for k, f_ in enumerate(ATLASES):
+        put(f"lamps_atlas{k}", np.array([(0, 0, 0), (.001, 0, 0), (0, .001, 0)]) + CORE.mean(0), np.array([(0, 1, 2)]), np.zeros((1, 3, 2)), [web_material(f"lamps atlas {k}", kind="atlas", light=f_)], np.zeros(1))
+
+
+def near_lamps(light_, number):
+    """Eight groups at every point, as the attributes that carry them: three numbers fit into one."""
+    a_ = np.pad(light_, ((0, 0), (0, 1))).reshape(len(light_), 3, 3)
+    b_ = np.pad(number, ((0, 0), (0, 1))).reshape(len(number), 3, 3)
+    return {f"_{n_}{c_}": x_[:, k_] for n_, x_ in (("LAMP", a_), ("LID", b_)) for k_, c_ in enumerate("ABC")}
+
+
 # small things with light per vertex; `leaf` = number of the door leaf of every point, for what moves
-def small(prefix, V, T, U, M, names, VL, leaf=None):
+def small(prefix, V, T, U, M, names, VL, leaf=None, night=None):
+    lamps = dict(small_lamps=True) if night else {}
     q_plain = {}
     for i, x in enumerate(names):
         m, q = by[x], M == i
         if not q.any():
             continue
         if x in TILES:
-            w = web_material(f"small | {x}", kind=m.kind, map=tileof(x), wrap=TILES[x]["wrap"], vertex="light")
-            put(f"{prefix} | {x}", V, T[q], U[q], [w], np.zeros(q.sum()), pack(VL), leaf=leaf)
+            w = web_material(f"small | {x}", kind=m.kind, map=tileof(x), wrap=TILES[x]["wrap"], vertex="light", **lamps)
+            put(f"{prefix} | {x}", V, T[q], U[q], [w], np.zeros(q.sum()), pack(VL), leaf=leaf, more=near_lamps(*night) if night else None)
         elif m.kind != "mirror":                   # mirrors follow below, one by one
             q_plain.setdefault("metal" if m.kind == "metal" else "gloss" if m.kind == "gloss" else "sheer" if m.kind == "sheer" else "matt", []).append((i, m))
     for kind, lst in q_plain.items():
-        ts, cs, vs, ls, n = [], [], [], [], 0
+        ts, cs, vs, ls, n, ns = [], [], [], [], 0, []
         for i, m in lst:
             t = T[M == i]
             idx, inv = np.unique(t.ravel(), return_inverse=True)
             vs.append(V[idx])
             ts.append(inv.reshape(-1, 3) + n)
-            cs.append(pack(np.array(m.emit) + np.array(m.color) * VL[idx]) if m.kind == "lit" else pack(np.array(m.color) * VL[idx]))
+            shines = m.kind == "lit" and not night
+            cs.append(pack(np.array(m.emit) + np.array(m.color) * VL[idx]) if shines else pack(np.array(m.color) * VL[idx]))
+            if night:                              # the lamps need the colour by itself
+                a_, i_, c_ = night[0][idx].copy(), night[1][idx].copy(), np.tile(np.array(m.color, float), (len(idx), 1))
+                if m.kind == "lit":                # shines by day and by night
+                    a_[:], i_[:], c_[:] = 0, 0, np.array(m.emit) / max(m.emit)
+                    a_[:, 0] = math.sqrt(min(1, max(m.emit) / RANGE))
+                if m.name in GLOW:                 # lamp glass shines in the colour of its lamp
+                    c_[(a_ ** 2 * RANGE > .9 * GLOW[m.name]).any(1)] = GLOW_COLOUR.get(m.name, (1, 1, 1))
+                ns.append((a_, i_, np.sqrt(np.clip(c_, 0, 1))))
             if leaf is not None:
                 ls.append(leaf[idx])
             n += len(idx)
-        w = web_material(f"small {kind}", kind=kind, vertex="light")
+        w = web_material(f"small {kind}", kind=kind, vertex="light", **(dict(small_lamps=True, own_colour=True) if night else {}))
+        more = {**near_lamps(*(np.concatenate([x[j] for x in ns]) for j in (0, 1))), "_LALB": np.concatenate([x[2] for x in ns])} if night else None
         ts = np.concatenate(ts)
-        put(f"{prefix} {kind}", np.concatenate(vs), ts, np.zeros((len(ts), 3, 2)), [w], np.zeros(len(ts)), np.concatenate(cs), leaf=np.concatenate(ls) if leaf is not None else None)
+        put(f"{prefix} {kind}", np.concatenate(vs), ts, np.zeros((len(ts), 3, 2)), [w], np.zeros(len(ts)), np.concatenate(cs), leaf=np.concatenate(ls) if leaf is not None else None, more=more)
 
 
 for c in VCS:
-    small(tag(c["home"]) + "small", *c["a"], c["VL"])
+    small(tag(c["home"]) + "small", *c["a"], c["VL"], night=c.get("NL"))
 # what moves is kept as it lies on its leaf: the viewer adds the place of the leaf
 INV = np.linalg.inv(LEAF_REST) if LEAVES else None
 on_leaf = lambda v, lf: (np.einsum("nij,nj->ni", INV[lf][:, :3, :3], v / UNIT) + INV[lf][:, :3, 3]) * UNIT
 for home in range(-1, len(LAYOUTS)):
-    n, vs, ts, us, ms, ls, cs, names = 0, [], [], [], [], [], [], []
-    for (o, a, lf, *_), l in [q for q in zip(DO, DL) if HOME[q[0][0].name] == home]:
+    n, vs, ts, us, ms, ls, cs, names, nl = 0, [], [], [], [], [], [], [], []
+    for (o, a, lf, *_), l, nl_ in [q for q in zip(DO, DL, DNL if LIT else DO) if HOME[q[0][0].name] == home]:
         ix = np.array([names.index(x) if x in names else (names.append(x), len(names) - 1)[1] for x in a[4]])
         vs.append(on_leaf(a[0], lf))
         ts.append(a[1] + n)
@@ -235,9 +264,10 @@ for home in range(-1, len(LAYOUTS)):
         ms.append(ix[a[3]])
         ls.append(lf)
         cs.append(l)
+        nl.append(nl_)
         n += len(lf)
     if vs:
-        small(tag(home) + "doors", np.concatenate(vs), np.concatenate(ts), np.concatenate(us), np.concatenate(ms), names, np.concatenate(cs), np.concatenate(ls))
+        small(tag(home) + "doors", np.concatenate(vs), np.concatenate(ts), np.concatenate(us), np.concatenate(ms), names, np.concatenate(cs), np.concatenate(ls), night=(np.concatenate([x[0] for x in nl]), np.concatenate([x[1] for x in nl])) if LIT else None)
 
 # every mirror is an object of its own, because each one shows its own room
 from mathutils.bvhtree import BVHTree
@@ -278,8 +308,8 @@ for kind, home in ((k, h) for k in ("glass", "frosted", "water") for h in range(
             put(tag(home) + ("doors " if on_door else "") + kind, np.concatenate(vs), ts, np.zeros((len(ts), 3, 2)), [web_material(kind, kind=kind, colour=[round(float(x), 3) for x in c])], np.zeros(len(ts)), leaf=np.concatenate(ls) if on_door else None)
 
 for home in sorted({i.layout for i in cards}):            # those that all layouts share, then those of each layout
-    vs, ts, us, cs, n = [], [], [], [], 0
-    for it, l in zip(cards, PLL):
+    vs, ts, us, cs, n, ns = [], [], [], [], 0, []
+    for j_, (it, l) in enumerate(zip(cards, PLL)):
         if it.layout != home:
             continue
         W = np.array(it.ob.matrix_world)
@@ -291,8 +321,12 @@ for home in sorted({i.layout for i in cards}):            # those that all layou
             us += [u[[0, 1, 2]], u[[0, 2, 3]]]
             h = np.array([.5, .5, 1.0, 1.0]) if abs(p[0, 2] - p[2, 2]) > 1e-3 else np.array([.85] * 4)
             cs.append(pack(np.maximum(l * .75, .02) * h[:, None]))          # leaves look in all directions, not only at the sun
+            if LIT:
+                top_ = np.resize(np.argsort(-PNL[j_]), 8)[:8]
+                ns.append((np.sqrt(np.clip(PNL[j_][top_] * .75 * h[:, None] / RANGE, 0, 1)), np.tile(top_, (4, 1))))
             n += 4
-    put(tag(home) + "plants", np.concatenate(vs), np.array(ts), np.array(us), [web_material("plants", kind="plants", map="plants.png", wrap="clamp", vertex="light")], np.zeros(len(ts)), np.concatenate(cs))
+    put(tag(home) + "plants", np.concatenate(vs), np.array(ts), np.array(us), [web_material("plants near lamps" if LIT else "plants", kind="plants", map="plants.png", wrap="clamp", vertex="light", **(dict(small_lamps=True) if LIT else {}))], np.zeros(len(ts)), np.concatenate(cs),
+        more=near_lamps(*(np.concatenate([x[j] for x in ns]) for j in (0, 1))) if LIT else None)
 
 # ------------------------------------------------------------------ what you can bump into
 passes = lambda n: n.startswith("nocollide_") or has(n, CFG["nocollide"]) and not has(n, CFG["solid"])
@@ -562,7 +596,7 @@ for it in solid:
     if np.ptp(s_) > max(.2, 8 * off_):
         a_, b_ = mid - axis * np.ptp(s_) / 2, mid + axis * np.ptp(s_) / 2
         STRIPS.append([round(float(x), 4) for x in (*a_, *b_, off_)] + [round(float(x), 3) for x in lit_.emit] + [it.layout])
-json.dump(dict(range=RANGE, sky=SKY, title=CFG["title"], materials=TABLE, light=light, doors=DOORS, strips=STRIPS), open(os.path.join(OUT, "scene.json"), "w"))
+json.dump(dict(range=RANGE, sky=SKY, title=CFG["title"], materials=TABLE, light=light, doors=DOORS, strips=STRIPS, **(dict(lamps=OUT_LAMPS) if LIT else {})), open(os.path.join(OUT, "scene.json"), "w"))
 json.dump(REPORT, open(os.path.join(OUT, "report.json"), "w"), indent=1)
 say("triangles", REPORT["triangles_before"], "->", REPORT["triangles_after"], "| materials", len(used), "->", len(TABLE))
 for x in sorted(set(REPORT["notes"])):

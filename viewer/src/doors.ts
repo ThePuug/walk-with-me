@@ -182,6 +182,16 @@ export class Doors {
     return best;
   }
 
+  /** How far one can see along a ray before a leaf is in the way, one that has a clear pane not counted. */
+  hides(ray: Ray): number {
+    let most = Infinity;
+    for (const d of this.list) if (!d.gone) for (const l of d.leaves) if (!l.info.clear) {
+      this.ray.copy(ray).applyMatrix4(this.back.copy(l.now).invert());
+      if (this.ray.intersectBox(l.front, this.hit)) most = Math.min(most, this.hit.distanceTo(this.ray.origin));
+    }
+    return most;
+  }
+
   private move(d: Door): void {
     const t = d.t * d.t * (3 - 2 * d.t);              // starts and stops gently
     for (const l of d.leaves) {
