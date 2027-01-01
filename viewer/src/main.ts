@@ -62,17 +62,32 @@ function setup(): WebGLRenderer {
   return r;
 }
 
-/** Doors: a tap, a click or the key E opens and shuts what it points at. */
+/** Doors, switches and lamps: a tap, a click or the key E works what it points at. */
 const pointer = new Raycaster(), onScreen = new Vector2();
-function doorAt(at: { x: number; y: number } | null): ReturnType<World["doors"]["aim"]> {
+function handAt(at: { x: number; y: number } | null): (() => void) | null {
   if (!world) return null;
   const r = canvas.getBoundingClientRect();
   onScreen.set(at ? ((at.x - r.left) / r.width) * 2 - 1 : 0, at ? 1 - ((at.y - r.top) / r.height) * 2 : 0);
   camera.updateMatrixWorld();
   pointer.setFromCamera(onScreen, camera);
-  return world.doors.aim(pointer.ray, world.bvh);
+  const w = world, lamp = w.lamps?.aim(pointer.ray, w.bvh, w.doors.hides(pointer.ray));
+  if (lamp) return () => { w.lamps!.toggle(lamp.lamp); w.relight(renderer!); };
+  const d = w.doors.aim(pointer.ray, w.bvh);
+  return d && (() => w.doors.toggle(d));
 }
-controls.onTap = (at) => { const d = doorAt(at); if (d) world!.doors.toggle(d); };
+controls.onTap = (at) => handAt(at)?.();
+
+const night = $<HTMLButtonElement>("night");
+/** Day and evening. The eyes of the visitor get used to it as they do to a dark room. */
+function setEvening(on: boolean): void {
+  if (!world?.lamps) return;
+  world.lamps.set(on);
+  world.relight(renderer!);
+  night.setAttribute("aria-pressed", String(on));
+  night.title = on ? "Show it by day" : "Show it in the evening";
+  night.lastElementChild!.textContent = on ? "Day" : "Evening";
+}
+night.onclick = () => { setEvening(!world?.lamps?.evening); night.blur(); };
 
 const swapper = $<HTMLButtonElement>("layout");
 /** The room with two layouts that you are in. */
@@ -123,11 +138,12 @@ function frame(now: number): void {
   }
   const caught = document.pointerLockElement === canvas;
   if (dot.hidden === caught) dot.hidden = !caught;
-  if (caught && now - aimed > 90) { aimed = now; dot.classList.toggle("door", doorAt(null) !== null); }
+  if (caught && now - aimed > 90) { aimed = now; dot.classList.toggle("door", handAt(null) !== null); }
   offerLayout();
   renderer.info.reset();
   const near = nearFor(world.doors.distance(camera.position, player.clearance(camera.position, ROOMY + 0.1)))      // open doors too: one can stand close to them;
   if (Math.abs(near / camera.near - 1) > 0.03) { camera.near = near; camera.updateProjectionMatrix(); }
+  world.catchUp(renderer);
   world.mirrors.draw(renderer, scene, camera);
   renderer.render(scene, camera);
   if (++frames && now - fpsFrom > 1000) { fps = (frames * 1000) / (now - fpsFrom);
@@ -232,11 +248,15 @@ async function open(m: ModelEntry): Promise<void> {
     const w = await Promise.race([loading, stuck]);
     if (me !== run) return;
     world = w;
+    night.hidden = !w.lamps;
     player = new Player(w.bvh, w.spawn, () => w.doors.solid());
     reset();
     // ?at=x,y,z,yaw,pitch opens a certain spot (metres as in Blender, degrees)
     const asked = new URLSearchParams(location.search), at = (asked.get("at") ?? "").split(",").map(Number);
     layOut(Number(asked.get("layout") ?? 0));          // ?layout=1 starts with the second one
+    setEvening(asked.get("evening") === "1");
+    const lit = asked.get("lamps")?.split(",");         // &lamps=Table,Stairs: only these are on
+    if (lit && w.lamps) { for (const [i, n] of w.lamps.info.names.entries()) if (w.lamps.on[i] !== lit.includes(n)) w.lamps.toggle(i); w.relight(renderer!); }
     if (w.baked) renderer.toneMappingExposure = wanted(w.lightAt(camera.position.copy(player.feet)));
     if (at.length >= 4 && at.every(Number.isFinite)) go(at, at[3]!, at[4] ?? 0);
     listPlaces(m);
@@ -244,7 +264,7 @@ async function open(m: ModelEntry): Promise<void> {
     w.mirrors.prepare(renderer, scene, camera);
     document.title = m.title;
     show(null);
-    hint.textContent = howTo;
+    hint.textContent = howTo + (w.lamps ? ". Light switches and lamps work the same way" : "");
     hint.hidden = false;
     start();
   } catch (e) { if (me === run) fail(e); } finally { clearInterval(watch); }
@@ -315,6 +335,7 @@ addEventListener("keydown", (e) => {
   if (hud.hidden || e.ctrlKey || e.metaKey || e.altKey || e.repeat || document.activeElement instanceof HTMLSelectElement) return;
   if (e.code === "KeyF") fill();
   if (e.code === "KeyB" && !swapper.hidden) swap();
+  if (e.code === "KeyN" && !night.hidden) setEvening(!world?.lamps?.evening);
   if (e.code === "KeyG") {                           // Esc would leave full screen as well, this only frees the mouse
     e.preventDefault();
     controls.release();
@@ -339,6 +360,8 @@ Object.defineProperty(window, "viewer", { value: {
   get layout() { return world?.layout ?? 0; },
   get shown() { return world?.shown ?? null; },
   get doors() { return world?.doors.list.filter((d) => !d.gone).map((d) => ({ name: d.name, open: d.t, goal: d.goal })) ?? []; },
+  get evening() { return world?.lamps?.evening ?? false; },
+  get lamps() { return world?.lamps ? world.lamps.info.names.filter((_, i) => world!.lamps!.on[i]) : null; },
   get mirrors() { return world?.mirrors.shown ?? 0; },
   get exposure() { return renderer?.toneMappingExposure ?? 0; },
   get info() { return renderer ? { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, textures: renderer.info.memory.textures } : null; },

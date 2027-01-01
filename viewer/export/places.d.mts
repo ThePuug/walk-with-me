@@ -1,6 +1,6 @@
 import type { Plugin } from "vite";
 import type { ModelEntry } from "../src/models";
-type Settings = { title: string; blend: string; layouts?: string[][]; doors_at_least?: number; page?: Partial<ModelEntry> };
+type Settings = { title: string; blend: string; layouts?: string[][]; doors_at_least?: number; lamps?: unknown; page?: Partial<ModelEntry> };
 export const dir: string;
 export function home(place: string): string;
 export function baked(place: string): string;

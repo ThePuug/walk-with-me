@@ -249,6 +249,17 @@ class Mat:
 
 
 MATS = {}
+# "lamps" in models.json: groups of lamps that the visitor switches. Their light is baked apart from the daylight, in lamps.py
+LIT, EMITS = collections.defaultdict(list), {}
+if CFG.get("lamps"):
+    for o_ in bpy.data.objects:
+        if o_.type == "LIGHT" and "lamp" in o_:
+            LIT[o_["lamp"]].append(o_)
+            o_.hide_render = True
+    for m_ in bpy.data.materials:                  # what such a lamp makes shine is dark by day
+        b_ = principled(m_) if m_.name in CFG["lamps"].get("glow", {}) else None
+        if b_:
+            b_.inputs["Emission Strength"].default_value = 0
 
 
 def mat(m):

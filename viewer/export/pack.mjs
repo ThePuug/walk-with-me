@@ -20,9 +20,10 @@ const root = doc.getRoot();
 // what that loses. Rate-distortion optimisation (RDO) saves bytes by using similar blocks again. On dim, plain walls that shows as squares, so they get
 // next to none of it; on furniture, with its grain and its cloth, nobody sees it. Measured on a house: error 2.6 % with 0.75, 1.2 % with 0.04
 const uastc = (rdoQualityLevel, uastcLDRQualityLevel) => ({ isUASTC: true, needSupercompression: true, enableRDO: true, rdoQualityLevel, uastcLDRQualityLevel, generateMipmap: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: true });
-const kind = (t) => (t.coarse ? "coarse" : t.plain ? "plain" : true);
+const kind = (t) => (t.kind === "atlas" ? "lamps" : t.coarse ? "coarse" : t.plain ? "plain" : true);
 const how = (file, light) => light === "coarse"
   ? { isUASTC: false, qualityLevel: 255, compressionLevel: 3, generateMipmap: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: true }
+  : light === "lamps" ? { ...uastc(0.25, 2), generateMipmap: false }      // three groups of lamps in red, green and blue: they have nothing to do with each other, which rules out ETC1S
   : light === "plain" ? uastc(0.04, 2)
   : light ? uastc(0.5, 1)
   : { isUASTC: false, qualityLevel: file === "plants.png" ? 200 : 160, compressionLevel: 2, generateMipmap: true, isSetKTX2SRGBTransferFunc: true };
@@ -67,7 +68,7 @@ for (const m of root.listMaterials()) {
     m.setOcclusionTexture(texture(t.others[0].light, kind(t)));
     m.getOcclusionTextureInfo().setTexCoord(1).setWrapS(WRAP.clamp).setWrapT(WRAP.clamp);
   }
-  m.setExtras({ kind: t.kind, picture: Boolean(t.map), vertex: t.vertex ?? null, light: Boolean(t.light), ...(t.range ? { range: t.range } : {}), ...(t.others?.length ? { range2: t.others[0].range } : {}) });
+  m.setExtras({ ...(t.lamp_map === undefined ? {} : { lampMap: t.lamp_map }), ...(t.small_lamps ? { near: t.own_colour ? "own" : "map" } : {}), kind: t.kind, picture: Boolean(t.map), vertex: t.vertex ?? null, light: Boolean(t.light), ...(t.range ? { range: t.range } : {}), ...(t.others?.length ? { range2: t.others[0].range } : {}) });
 }
 const transform = doc.createExtension(KHRTextureTransform);
 // repeating coordinates run over many tiles: they are stored as 0..1, and the material scales them back. One scale for all parts of a material.
@@ -93,6 +94,21 @@ for (const mesh of root.listMeshes()) for (const p of mesh.listPrimitives()) {
     for (let i = 0; i < n; i++) { c.getElement(i, e); for (let k = 0; k < 3; k++) a[i * 4 + k] = short(e[k]); a[i * 4 + 3] = 65535; }
     c.setArray(a).setType("VEC4").setNormalized(true);
   }
+  // near lamps: the colour of the thing, and eight groups with their light. 0..1 in one byte, numbers as they are. They come three by three and leave four by four
+  const near = (names, name, by) => {
+    const from = names.map((k) => p.getAttribute(k));
+    for (const k of names) p.setAttribute(k, null);
+    if (from.some((x) => !x) || !t.small_lamps || (name[0] === "_LALB" && !t.own_colour)) return;
+    const n = from[0].getCount(), e = [];
+    for (const [half, to] of name.entries()) {
+      const a = new Uint8Array(n * 4);
+      for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { const q = half * 4 + k, x = from[Math.floor(q / 3)]; if (x) { x.getElement(i, e); a[i * 4 + k] = Math.round(e[q % 3] * by); } }
+      p.setAttribute(to, doc.createAccessor().setType("VEC4").setArray(a).setNormalized(by > 1).setBuffer(root.listBuffers()[0]));
+    }
+  };
+  near(["_LALB"], ["_LALB"], 255);
+  near(["_LAMPA", "_LAMPB", "_LAMPC"], ["_LAMPA", "_LAMPB"], 255);
+  near(["_LIDA", "_LIDB", "_LIDC"], ["_LIDA", "_LIDB"], 1);
   const uv = p.getAttribute("TEXCOORD_0"), size = range.get(p.getMaterial());
   if (uv && size) {
     const n = uv.getCount(), { even } = spread(uv), e = [];
@@ -105,7 +121,7 @@ for (const mesh of root.listMeshes()) for (const p of mesh.listPrimitives()) {
   if (leaf && !/^(layout\d )?doors/.test(mesh.getName())) p.setAttribute("_LEAF", null);
   else if (leaf) leaf.setArray(Uint16Array.from(leaf.getArray(), Math.round));
 }
-root.getDefaultScene()?.setExtras({ viewer: 1, title: info.title, range: info.range, sky: info.sky, light: info.light[0].flat(), doors: info.doors, ...(info.strips?.length ? { strips: info.strips } : {}), ...(info.light.length > 1 ? { light2: info.light[1].flat() } : {}) });
+root.getDefaultScene()?.setExtras({ viewer: 1, title: info.title, range: info.range, sky: info.sky, light: info.light[0].flat(), doors: info.doors, ...(info.strips?.length ? { strips: info.strips } : {}), ...(info.lamps ? { lamps: { ...info.lamps, light: info.lamps.light.map((l) => l.flat()) } } : {}), ...(info.light.length > 1 ? { light2: info.light[1].flat() } : {}) });
 await doc.transform(dedup({ propertyTypes: [PropertyType.ACCESSOR, PropertyType.MESH] }), weld(), prune({ keepAttributes: true, keepLeaves: true, keepExtras: true }));
 let vertices = 0, triangles = 0;
 for (const mesh of root.listMeshes()) for (const p of mesh.listPrimitives()) { vertices += p.getAttribute("POSITION").getCount(); triangles += p.getIndices().getCount() / 3; }

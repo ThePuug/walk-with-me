@@ -7,10 +7,11 @@ import { MeshoptDecoder } from "meshoptimizer";
 import { BufferAttribute, BufferGeometry, DoubleSide, Matrix4, Ray, Vector3 } from "three";
 import { MeshBVH } from "three-mesh-bvh";
 import type { Block, DoorInfo } from "../src/doors";
+import type { LampInfo } from "../src/lamps";
 import { Player } from "../src/player";
 
 /** layout: which one, where a room is there twice. */
-export async function collision(file: string, layout = 0): Promise<{ bvh: MeshBVH; spawn: Vector3; triangles: number; doors: DoorInfo[]; layouts: number }> {
+export async function collision(file: string, layout = 0): Promise<{ bvh: MeshBVH; spawn: Vector3; triangles: number; doors: DoorInfo[]; lamps: LampInfo | undefined; layouts: number }> {
   await MeshoptDecoder.ready;
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ "meshopt.decoder": MeshoptDecoder });
   const doc = await io.readBinary(new Uint8Array(readFileSync(file)));
@@ -30,6 +31,7 @@ export async function collision(file: string, layout = 0): Promise<{ bvh: MeshBV
   }
   const g = new BufferGeometry().setAttribute("position", new BufferAttribute(new Float32Array(out), 3));
   return { bvh: new MeshBVH(g, { maxDepth: 64 }), spawn, triangles: out.length / 9, layouts,
+    lamps: (doc.getRoot().getDefaultScene()?.getExtras() as { lamps?: LampInfo } | undefined)?.lamps,
     doors: (((doc.getRoot().getDefaultScene()?.getExtras() ?? {}) as { doors?: DoorInfo[] }).doors ?? []).filter((d) => (d.layout ?? layout) === layout).map(({ layout: _, ...d }) => d) };
 }
 

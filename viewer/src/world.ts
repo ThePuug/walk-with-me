@@ -1,6 +1,6 @@
 import {
   Box3, BufferAttribute, BufferGeometry, CubeCamera, DirectionalLight, DoubleSide, EquirectangularReflectionMapping, Group, HalfFloatType, HemisphereLight, LinearMipmapLinearFilter, Material, Mesh,
-  MeshBasicMaterial, MeshStandardMaterial, MixOperation, Object3D, Scene, ShaderChunk, SkinnedMesh, SRGBColorSpace, Texture, TextureLoader, Vector3, WebGLCubeRenderTarget, WebGLRenderer,
+  MeshBasicMaterial, MeshStandardMaterial, MixOperation, Object3D, Scene, ShaderChunk, SkinnedMesh, SRGBColorSpace, Texture, TextureLoader, Vector3, WebGLCubeRenderTarget, type WebGLProgramParametersWithUniforms, WebGLRenderer,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
@@ -10,6 +10,8 @@ import transcoderWasm from "three/examples/jsm/libs/basis/basis_transcoder.wasm?
 import { MeshBVH } from "three-mesh-bvh";
 import { type DoorInfo, Doors } from "./doors";
 import { halo, type Strip } from "./glow";
+import { LampMaps } from "./lampmaps";
+import { type LampInfo, Lamps, MOST } from "./lamps";
 import { Mirrors, type Sight } from "./mirrors";
 import { worldPositions } from "./player";
 
@@ -26,6 +28,12 @@ export interface World {
   readonly shown: { meshes: number[]; maps: number[] };
   doors: Doors;
   mirrors: Mirrors;
+  /** Lamps that can be switched, if this place has them. */
+  lamps: Lamps | null;
+  /** To be called when a lamp or the time of day has changed. */
+  relight(renderer: WebGLRenderer): void;
+  /** Takes the still pictures of the mirrors anew, one at each call, after the light has changed. */
+  catchUp(renderer: WebGLRenderer): void;
   spawn: Vector3;
   yaw: number;
   /** Average light around a point, 1 if the model carries no light. */
@@ -35,7 +43,7 @@ export interface World {
   dispose(): void;
 }
 
-type Info = { kind?: string; picture?: boolean; vertex?: "light" | "colour" | null; light?: boolean; /** Brightest value of its light map. */ range?: number; /** The same for the second layout, whose light map lies in the slot of the occlusion map. */ range2?: number };
+type Info = { kind?: string; picture?: boolean; vertex?: "light" | "colour" | null; light?: boolean; /** Brightest value of its light map. */ range?: number; /** The same for the second layout, whose light map lies in the slot of the occlusion map. */ range2?: number; /** Number of the light map for its lamps. */ lampMap?: number; /** Light of its lamps at each point; its colour comes along, or from its picture. */ near?: "own" | "map" };
 
 /** The transcoder is part of this build; KTX2Loader only takes a folder, so its two files are looked up by name. */
 function ktx2(renderer: WebGLRenderer): KTX2Loader {
@@ -45,7 +53,26 @@ function ktx2(renderer: WebGLRenderer): KTX2Loader {
 }
 
 /** Unlit material: its light comes from the light map or from the vertex colours (stored as square roots). */
-function baked(info: Info, src: MeshStandardMaterial, range: number, env: Texture): Material {
+/** Adds the lamps to a material: daylight gets dimmer in the evening, and the light of the lamps comes on top. Large faces find it in a light map of its own, small things at their points. */
+function withLamps(s: WebGLProgramParametersWithUniforms, info: Info, lamps: Lamps, maps: LampMaps | null): void {
+  s.uniforms.day = lamps.day;
+  s.fragmentShader = `uniform vec3 day;\n${s.fragmentShader}`;
+  if (info.near) {
+    s.uniforms.lampTint = lamps.tint;
+    const sum = ["a", "b"].flatMap((n) => ["x", "y", "z", "w"].map((k) => `lampTint[ int( _lid${n}.${k} + 0.5 ) ] * _lamp${n}.${k} * _lamp${n}.${k}`)).join(" + ");
+    s.vertexShader = `uniform vec3 lampTint[ ${MOST} ];\nvarying vec3 vNear;\nattribute vec4 _lida, _lidb, _lampa, _lampb${info.near === "own" ? ", _lalb" : ""};\n${s.vertexShader}`
+      .replace("#include <begin_vertex>", `#include <begin_vertex>\nvNear = ( ${sum} ) * 6.0${info.near === "own" ? " * _lalb.rgb * _lalb.rgb" : ""};`);
+    s.fragmentShader = `varying vec3 vNear;\n${s.fragmentShader}`;
+  }
+  if (!info.light) return;
+  const was = "reflectedLight.indirectDiffuse += lightMapTexel.rgb * lightMapIntensity * RECIPROCAL_PI;", map = info.lampMap === undefined ? undefined : maps?.targets[info.lampMap];
+  if (!s.fragmentShader.includes(was)) throw new Error("three.js has changed its light maps.");
+  if (map) { s.uniforms.lampLight = { value: map.texture }; s.uniforms.lampMost = { value: lamps.info.maps[info.lampMap!]![1] }; }
+  s.fragmentShader = `${map ? "uniform sampler2D lampLight; uniform float lampMost;" : ""}\n${s.fragmentShader.replace(was, `vec3 litHere = lightMapTexel.rgb * lightMapIntensity * RECIPROCAL_PI * day${map ? " + texture2D( lampLight, vLightMapUv ).rgb * lampMost" : ""};
+      reflectedLight.indirectDiffuse += litHere;`)}`;
+}
+
+function baked(info: Info, src: MeshStandardMaterial, range: number, env: Texture, lamps: Lamps | null, maps: LampMaps | null): Material {
   // the loader only logs a picture it cannot decode; a white house is worse than an error page
   if ((info.light && !src.emissiveMap) || (info.picture && !src.map)) throw new Error("A picture of the model could not be read.");
   const shiny = info.kind === "metal" || info.kind === "mirror" || info.kind === "gloss";
@@ -63,11 +90,16 @@ function baked(info: Info, src: MeshStandardMaterial, range: number, env: Textur
   const mixed = metal
     ? `mix( outgoingLight, envColor.xyz * min( 1.0, sqrt( 1.6 * ${lit} ) ) * outgoingLight / max( 1e-3, max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) ) ), specularStrength * reflectivity )`
     : `mix( outgoingLight, envColor.xyz, specularStrength * reflectivity * min( 1.0, ${lit} ) )`;
+  const near = info.near ? " + vNear" : "";
+  // a thing with a colour of its own carries colour times light; with a picture only light
+  const atPoint = lamps && info.vertex === "light" ? `vec3 litHere = vColor.rgb * vColor.rgb * ${scale.toFixed(3)} * day${near}; diffuseColor.rgb *= litHere;` : null;
+  const own = lamps ? "dot( litHere, vec3( 0.3333 ) )" : lit;
   m.onBeforeCompile = (s) => {
-    s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", info.vertex ? `diffuseColor.rgb *= vColor.rgb * vColor.rgb * ${scale.toFixed(3)};` : "");
-    if (shiny && info.kind !== "mirror") s.fragmentShader = s.fragmentShader.replace("#include <envmap_fragment>", ShaderChunk.envmap_fragment.replace("mix( outgoingLight, envColor.xyz, specularStrength * reflectivity )", mixed));
+    s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", atPoint ?? (info.vertex ? `diffuseColor.rgb *= vColor.rgb * vColor.rgb * ${scale.toFixed(3)};` : ""));
+    if (lamps) withLamps(s, info, lamps, maps);
+    if (shiny && info.kind !== "mirror") s.fragmentShader = s.fragmentShader.replace("#include <envmap_fragment>", ShaderChunk.envmap_fragment.replace("mix( outgoingLight, envColor.xyz, specularStrength * reflectivity )", mixed.replaceAll(lit, own)));
   };
-  m.customProgramCacheKey = () => `${info.vertex}${scale}${info.kind}${Boolean(info.light)}`;
+  m.customProgramCacheKey = () => `${info.vertex}${scale}${info.kind}${Boolean(info.light)}${lamps ? `lamps${info.lampMap ?? ""}${info.near ?? ""}` : ""}`;
   return m;
 }
 
@@ -87,15 +119,17 @@ export async function loadWorld(url: string, skyUrl: string | null, bytes: numbe
   ]).finally(() => textures.dispose());
   const root = gltf.scene;
   root.updateMatrixWorld(true);
-  const extra = root.userData as { viewer?: number; range?: number; sky?: number; light?: number[]; light2?: number[]; doors?: DoorInfo[]; strips?: Strip[] };
+  const extra = root.userData as { viewer?: number; range?: number; sky?: number; light?: number[]; light2?: number[]; doors?: DoorInfo[]; strips?: Strip[]; lamps?: LampInfo };
   const isBaked = extra.viewer === 1;
   let layout = 0;
+  const lamps = isBaked && extra.lamps ? new Lamps(extra.lamps) : null;
 
-  const grids = [extra.light ?? [], ...(extra.light2 ? [extra.light2] : [])].map((l) => {
+  const grid = (l: number[]): Map<string, number> => {
     const cells = new Map<string, number>();
     for (let i = 0; i + 3 < l.length; i += 4) cells.set(`${l[i]},${l[i + 1]},${l[i + 2]}`, l[i + 3]!);
     return cells;
-  });
+  };
+  const grids = [lamps ? lamps.light(extra.light ?? []) : extra.light ?? [], ...(extra.light2 ? [extra.light2] : [])].map(grid);
   const lightAt = (p: Vector3): number => {
     // Blender's x, y, z are three's x, -z, y
     const x = p.x, y = -p.z, z = p.y / 1.3;
@@ -113,15 +147,24 @@ export async function loadWorld(url: string, skyUrl: string | null, bytes: numbe
   };
 
   let spawnNode: Object3D | undefined;
-  const colliders: Mesh[] = [], visible: Mesh[] = [];
+  const colliders: Mesh[] = [], visible: Mesh[] = [], atlases: Mesh[] = [];
   root.traverse((o) => {
     if (o.name.toLowerCase() === "spawn") spawnNode = o;
     if (!(o as Mesh).isMesh) return;
     const n = groupName(o);
-    if (n.startsWith("collider_")) colliders.push(o as Mesh);
+    if (n.startsWith("lamps_atlas")) atlases[Number(n.slice(11))] = o as Mesh;
+    else if (n.startsWith("collider_")) colliders.push(o as Mesh);
     else visible.push(o as Mesh);
   });
   for (const c of colliders) c.visible = false;
+  const lampMaps = lamps && atlases.length ? new LampMaps(lamps, atlases.map((o) => {
+    const m = o.material as MeshStandardMaterial, t = m.emissiveMap;
+    if (!t) throw new Error("A picture of the model could not be read.");
+    o.removeFromParent();
+    o.geometry.dispose();
+    m.dispose();
+    return t;
+  })) : null;
   const solid = colliders.length ? colliders : visible.filter((o) => !groupName(o).startsWith("nocollide_"));
   if (!solid.length) throw new Error("The model has nothing to stand on.");
   const tree = (l: Mesh[]): MeshBVH => new MeshBVH(new BufferGeometry().setAttribute("position", new BufferAttribute(worldPositions(l), 3)), { maxDepth: 64 });      // a whole house goes deeper than the usual 40
@@ -157,7 +200,8 @@ export async function loadWorld(url: string, skyUrl: string | null, bytes: numbe
   const probes: WebGLCubeRenderTarget[] = [probe];
   const twice: { m: MeshBasicMaterial; maps: (Texture | null)[]; light: number[] }[] = [];      // lit differently in each layout
   const appear = (k: number): void => { for (const o of visible) o.visible = (layoutOf(o) ?? k) === k; };
-  let triangles = 0;
+  const panes_: { m: MeshBasicMaterial; of: Material; at: Vector3; evening: number }[] = [], reflections: { camera: CubeCamera; layout: number }[] = [];
+  let triangles = 0, late = -1;
   if (isBaked) {
     const done = new Map<Material, Material>(), centre = new Vector3();
     for (const o of visible) {
@@ -166,8 +210,10 @@ export async function loadWorld(url: string, skyUrl: string | null, bytes: numbe
       if (!m) {
         if (["glass", "frosted", "water"].includes(info.kind ?? "")) {
           o.geometry.computeBoundingBox();
-          m = pane(info.kind!, lightAt((o as SkinnedMesh).isSkinnedMesh ? doors.centre(centre) : o.geometry.boundingBox!.getCenter(centre).applyMatrix4(o.matrixWorld)));
-        } else m = baked(info, src, extra.range ?? 1, probe.texture);
+          const at = (o as SkinnedMesh).isSkinnedMesh ? doors.centre(centre) : o.geometry.boundingBox!.getCenter(centre).applyMatrix4(o.matrixWorld);
+          m = pane(info.kind!, lightAt(at));
+          panes_.push({ m: m as MeshBasicMaterial, of: pane(info.kind!, 1), at: at.clone(), evening: info.kind === "frosted" ? 0.35 : 1 });      // what makes frosted glass so light is the day behind it
+        } else m = baked(info, src, extra.range ?? 1, probe.texture, lamps, lampMaps);
         if (info.range2) {
           const { aoMap } = src, b = m as MeshBasicMaterial;
           if (!aoMap || !b.lightMap) throw new Error("A picture of the model could not be read.");
@@ -221,6 +267,7 @@ export async function loadWorld(url: string, skyUrl: string | null, bytes: numbe
       g.boundingBox!.getCenter(at).applyMatrix4(o.matrixWorld).addScaledVector(n, 0.08);
       const c = new CubeCamera(0.03, 200, t);
       c.position.copy(at);
+      reflections.push({ camera: c, layout: layoutOf(o) ?? 0 });
       appear(layoutOf(o) ?? 0);
       for (const s of shiny) s.visible = false;
       c.update(renderer, scene);
@@ -248,12 +295,31 @@ export async function loadWorld(url: string, skyUrl: string | null, bytes: numbe
       doors.show(k);
       sight.walls = trees[k];
     },
+    lamps,
+    relight(r) {
+      if (!lamps) return;
+      lampMaps?.draw(r);
+      grids[0] = grid(lamps.light(extra.light ?? []));
+      for (const { m, of, at, evening } of panes_) m.color.copy((of as MeshBasicMaterial).color).multiplyScalar(lightAt(at) * (lamps.evening ? evening : 1));
+      scene.backgroundIntensity = (extra.sky ?? 1) * (lamps.evening ? lamps.daylight * 1.4 : 1);
+      late = reflections.length - 1;
+    },
+    catchUp(r) {
+      const q = reflections[late];
+      if (!q) return;
+      late--;
+      const shiny = visible.filter((o) => o.visible && (o.material as MeshBasicMaterial).envMap);
+      for (const o of shiny) o.visible = false;
+      q.camera.update(r, scene);
+      for (const o of shiny) o.visible = true;
+    },
     root, walls, doors, mirrors, spawn, yaw, lightAt, baked: isBaked, triangles,
     dispose() {
       scene.remove(root);
       doors.dispose();
       mirrors.dispose();
       for (const t of probes) t.dispose();
+      lampMaps?.dispose();
       for (const t of twice) for (const m of t.maps) m?.dispose();
       if (scene.background === sky) scene.background = null;
       sky?.dispose();
