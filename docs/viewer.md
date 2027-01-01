@@ -106,7 +106,7 @@ With `lamps` in `models.json` a place gets a button for day and evening, and its
 | `always`, `evening_off`, `follow` | Cannot be switched, such as a fire; off when the evening begins; goes on and off with another group |
 | `samples` | Rays for each point, 256 if not given and never more than `samples` of the place |
 
-Light adds up, so the daylight is calculated without these lamps and every group by itself (`export/lamps.py`). Evening is the daylight, dimmed and bluer: no second sky is calculated. Walls and floors get the groups as grey blocks, which `src/lampmaps.ts` adds up into one light map whenever something is switched, so a lamp costs nothing while you walk. Small things carry the eight groups that light them most. The villa with 31 groups grew by half in size. `&evening=1` and `&lamps=Table,Stairs` in the address show a certain state. Lamps and two layouts in one place were not tried.
+Light adds up, so the daylight is calculated without these lamps and every group by itself (`export/lamps.py`). Evening is the daylight, dimmed and bluer: no second sky is calculated. Walls and floors get the groups as grey blocks, which `src/lampmaps.ts` adds up into one light map whenever something is switched, so a lamp costs nothing while you walk. Small things carry the eight groups that light them most. The villa with 31 groups grew by 40 %, from 19 to 27 MB. `&evening=1` and `&lamps=Table,Stairs` in the address show a certain state. Lamps and two layouts in one place were not tried.
 
 ## Mirrors
 

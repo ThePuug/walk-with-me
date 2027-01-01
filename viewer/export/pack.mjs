@@ -23,7 +23,7 @@ const uastc = (rdoQualityLevel, uastcLDRQualityLevel) => ({ isUASTC: true, needS
 const kind = (t) => (t.kind === "atlas" ? "lamps" : t.coarse ? "coarse" : t.plain ? "plain" : true);
 const how = (file, light) => light === "coarse"
   ? { isUASTC: false, qualityLevel: 255, compressionLevel: 3, generateMipmap: true, isPerceptual: false, isSetKTX2SRGBTransferFunc: true }
-  : light === "lamps" ? { ...uastc(1.5, 1), generateMipmap: false }      // three groups of lamps in red, green and blue: they have nothing to do with each other, which rules out ETC1S
+  : light === "lamps" ? { ...uastc(0.25, 2), generateMipmap: false }      // three groups of lamps in red, green and blue: they have nothing to do with each other, which rules out ETC1S
   : light === "plain" ? uastc(0.04, 2)
   : light ? uastc(0.5, 1)
   : { isUASTC: false, qualityLevel: file === "plants.png" ? 200 : 160, compressionLevel: 2, generateMipmap: true, isSetKTX2SRGBTransferFunc: true };
